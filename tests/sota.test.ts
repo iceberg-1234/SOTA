@@ -34,6 +34,7 @@ import {
   PersistentEntityMemoryStore,
   StatefulActionGuideFsm,
 } from "../packages/core/live-companion-harness.ts";
+import { runAoepEvaluationSuite } from "../apps/scenario-simulator/aoep-eval.ts";
 import { createKoreanSkillPlugins } from "../packages/locale-ko-kr/skills.ts";
 import { findSubwayTransferRule } from "../packages/locale-ko-kr/subway-transfer-db.ts";
 import fs from "node:fs";
@@ -633,6 +634,13 @@ test("Companion Web Server HTTP API endpoints respond accurately", async () => {
     const html = await htmlRes.text();
     assert.match(html, /Live AI: OFF|AI 답변: OFF/);
 
+    const dsHtmlRes = await fetch(`${baseUrl}/datasets`);
+    assert.equal(dsHtmlRes.status, 200);
+    const dsItemsRes = await fetch(`${baseUrl}/api/datasets/items?limit=25`);
+    assert.equal(dsItemsRes.status, 200);
+    const dsItemsJson = (await dsItemsRes.json()) as any;
+    assert.ok(Array.isArray(dsItemsJson.items) && dsItemsJson.items.length > 0);
+
     const syncRes = await fetch(`${baseUrl}/api/feedback/sync`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -719,4 +727,10 @@ test("4-Layer Model-Agnostic Live Companion Harness & Gemini Live WebSocket sess
   } finally {
     if (fs.existsSync(tmpMemPath)) fs.unlinkSync(tmpMemPath);
   }
+});
+
+test("AOEP-v0 Always-On Agent Governance & Lifecycle invariants pass 8/8", async () => {
+  const report = await runAoepEvaluationSuite();
+  assert.equal(report.passed, 8);
+  assert.equal(report.total, 8);
 });

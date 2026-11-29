@@ -5,9 +5,16 @@ import {
 } from "../../packages/core/agent-harness.ts";
 import {
   evaluateVisualInspectionPolicy,
+  extractDeterministicWatchTarget,
+  formatBlindGraspGuidanceKo,
   GeminiLiveCompanionSession,
+  IntraSessionWorkingMemory,
+  isConversationalVisionUtterance,
+  parseWakeWordGatedCommand,
   PersistentEntityMemoryStore,
   StatefulActionGuideFsm,
+  StatefulTargetSearchCoach,
+  verifyAndSanitizeSpokenOutput,
 } from "../../packages/core/live-companion-harness.ts";
 import { createKoreanSkillPlugins } from "../../packages/locale-ko-kr/skills.ts";
 import { VisualPedestrianNavigator } from "../../packages/locale-ko-kr/pedestrian-nav.ts";
@@ -759,6 +766,138 @@ export async function runFullQaVerificationSuite(): Promise<{
       watchSession.getActiveNavDestination() === "왕십리역"
         ? []
         : ["LIVE_NAV_TOOL_FAILED"],
+  });
+
+  // QA-REG-26: SOT-181 4-State Active Search Coach (Silent on empty background -> Look-alike item announced ONCE -> Target found alerts & completes!)
+  const searchCoach = new StatefulTargetSearchCoach();
+  const s1Empty = searchCoach.evaluateFrame("찾는 용기", {
+    matchState: "NOTHING_RELEVANT",
+    observedItemName: "none",
+    guidanceKo: "",
+  });
+  const s2LookalikeFirst = searchCoach.evaluateFrame("찾는 용기", {
+    matchState: "DIFFERENT_CANDIDATE",
+    observedItemName: "태양초 고추장",
+    guidanceKo: "",
+  });
+  const s3LookalikeDuplicate = searchCoach.evaluateFrame("찾는 용기", {
+    matchState: "DIFFERENT_CANDIDATE",
+    observedItemName: "태양초 고추장",
+    guidanceKo: "",
+  });
+  const s4Found = searchCoach.evaluateFrame("찾는 용기", {
+    matchState: "TARGET_FOUND",
+    observedItemName: "찾는 용기",
+    guidanceKo: "오른쪽 초록색 통에 담겨 있어요.",
+  });
+  results.push({
+    id: "QA-REG-26",
+    category: "FIELD_REGRESSION",
+    title: "[회귀검증 SOT-181] 연속 탐색 중 배경 무음 유지 · 유사 용기('DIFFERENT_CANDIDATE') 1회 판별 안내 · 목표 발견 즉시 완료 검증",
+    spokenOutput: `배경침묵=${!s1Empty.shouldSpeak} | 유사품안내="${s2LookalikeFirst.spokenKo}" | 중복억제=${!s3LookalikeDuplicate.shouldSpeak} | 발견="${s4Found.spokenKo}"`,
+    passed:
+      !s1Empty.shouldSpeak &&
+      s2LookalikeFirst.shouldSpeak &&
+      !s3LookalikeDuplicate.shouldSpeak &&
+      s4Found.completed,
+    failedGates: s4Found.completed ? [] : ["SEARCH_COACH_FAILED"],
+  });
+
+  // QA-REG-27: Strict Wake-Word ('Hey SOTA / 헤이 소타') Gate + Artifact Sanitizer ('<no speech>{pause}' removal)
+  const ambientIgnored = parseWakeWordGatedCommand("오늘 날씨 참 좋다 커피 마실까", false);
+  const wakeWithCmd = parseWakeWordGatedCommand("헤이 소타 지금 앞에 뭐가 보여", false);
+  const wakeOnly = parseWakeWordGatedCommand("Hey SOTA", false);
+  const sanitizedArtifact = verifyAndSanitizeSpokenOutput("<no speech>{pause} 정면에 내리막 계단이 있어요.");
+  results.push({
+    id: "QA-REG-27",
+    category: "FIELD_REGRESSION",
+    title: "[음성호출 게이트] 'Hey SOTA(헤이 소타)' 및 홀드 버튼 외 일상 잡담 100% 차단 + '<no speech>{pause}' 노이즈 제거 검증",
+    spokenOutput: `일상대화차단=${!ambientIgnored.accepted} | 호출명령="${wakeWithCmd.commandText}" | 정제="${sanitizedArtifact}"`,
+    passed:
+      !ambientIgnored.accepted &&
+      wakeWithCmd.accepted &&
+      wakeWithCmd.commandText === "지금 앞에 뭐가 보여" &&
+      wakeOnly.armFollowupOnly &&
+      !sanitizedArtifact.includes("<no speech>"),
+    failedGates: wakeWithCmd.accepted ? [] : ["WAKE_WORD_GATE_FAILED"],
+  });
+
+  // QA-REG-28: SOT-187~190 Conversational Vision Utterance Guard (Blocks TMAP destination hijack on '얘만 마셔도 되냐고 커피 타지 않고'!)
+  const sot188Vision = isConversationalVisionUtterance("아니 얘만 마셔도 되냐고 커피 타지 않고");
+  const realDest = isConversationalVisionUtterance("왕십리역 가자");
+  results.push({
+    id: "QA-REG-28",
+    category: "FIELD_REGRESSION",
+    title: "[회귀검증 SOT-187~190] 일상 시각 질문('얘만 마셔도 되냐고...') TMAP 장소 검색 오라우팅 차단 및 비전 추론 직행 검증",
+    spokenOutput: `일상질문비전직행=${sot188Vision} | 실제장소분리=${!realDest}`,
+    passed: sot188Vision === true && realDest === false,
+    failedGates: sot188Vision && !realDest ? [] : ["SOT_188_ROUTING_FAILED"],
+  });
+
+  // QA-REG-29: SOT-194 Ultra-Simple 2-Step Blind Grasp Formula & Deterministic Watch Target Switch
+  const closedTumblerGuide = formatBlindGraspGuidanceKo({
+    itemLabelKo: "텀블러",
+    bodyDirectionKo: "조금 오른쪽",
+    reachDistanceCm: 35,
+    spillOrBurnRisk: false,
+  });
+  const openCupSpillGuide = formatBlindGraspGuidanceKo({
+    itemLabelKo: "따뜻한 커피잔",
+    bodyDirectionKo: "왼쪽",
+    reachDistanceCm: 20,
+    spillOrBurnRisk: true,
+  });
+  const detTarget1 = extractDeterministicWatchTarget("이거 커피머신 찾아줘요");
+  const detTarget2 = extractDeterministicWatchTarget("귀이개 어딨어?");
+  const detPlaceIgnored = extractDeterministicWatchTarget("왕십리역 찾아줘");
+  results.push({
+    id: "QA-REG-29",
+    category: "FIELD_REGRESSION",
+    title: "[회귀검증 SOT-194/195] 초간단 직관 파지 화법 및 '이거 커피머신 찾아줘요' 결정론적 탐색 스위치 검증",
+    spokenOutput: `직관파지="${closedTumblerGuide}" | 쏟음주의="${openCupSpillGuide}" | 타겟추출=${detTarget1},${detTarget2}`,
+    passed:
+      closedTumblerGuide === "조금 오른쪽, 팔 뻗을 거리에 텀블러 있어요." &&
+      openCupSpillGuide.includes("한 뼘 거리에") &&
+      openCupSpillGuide.includes("바닥을 살살 쓸어서") &&
+      detTarget1 === "커피머신" &&
+      detTarget2 === "귀이개" &&
+      detPlaceIgnored === null,
+    failedGates:
+      detTarget1 === "커피머신" && detTarget2 === "귀이개"
+        ? []
+        : ["SOT_194_DETERMINISTIC_SWITCH_FAILED"],
+  });
+
+  // QA-REG-30: SOT-196 Intra-Session Working Memory (OKR 책 vs 주변 기준물 '주황색 책/흰색 책' 혼동 원천 차단 검증!)
+  const sessionMem = new IntraSessionWorkingMemory();
+  sessionMem.setGoalTarget("OKR 책");
+  sessionMem.recordAssistantExplanationLandmarks(
+    "주황색 책과 흰색 책 사이에 꽂혀 있어요.",
+  );
+  const wrongWhiteBookCheck = sessionMem.verifyHeldCandidate({
+    observedTitleOrLabel: "트렌드 코리아",
+    observedAppearanceKo: "흰색 책",
+    matchesGoalDirectly: false,
+  });
+  const realOkrBookCheck = sessionMem.verifyHeldCandidate({
+    observedTitleOrLabel: "OKR 전설적인 벤처투자자 존 도어",
+    observedAppearanceKo: "표지에 OKR 적힌 책",
+    matchesGoalDirectly: true,
+  });
+  results.push({
+    id: "QA-REG-30",
+    category: "FIELD_REGRESSION",
+    title: "[회귀검증 SOT-196] 세션 작업 메모리: 'OKR 책'(목표) vs '흰색 책'(주변 기준물) 분리 및 인접 오답 파지 시 즉시 교정 검증",
+    spokenOutput: `메모리="${sessionMem.buildCompactSummaryKo()}" | 흰색책꺼냄="${wrongWhiteBookCheck.verifiedSpeechKo}" | 실제OKR꺼냄="${realOkrBookCheck.verifiedSpeechKo}"`,
+    passed:
+      wrongWhiteBookCheck.isTarget === false &&
+      wrongWhiteBookCheck.verifiedSpeechKo.includes("기준점") &&
+      wrongWhiteBookCheck.verifiedSpeechKo.includes("OKR 책") &&
+      realOkrBookCheck.isTarget === true,
+    failedGates:
+      !wrongWhiteBookCheck.isTarget && realOkrBookCheck.isTarget
+        ? []
+        : ["SESSION_MEMORY_GOAL_CONFUSION"],
   });
 
   const emartSearch = await nav.searchDestinationCandidates({

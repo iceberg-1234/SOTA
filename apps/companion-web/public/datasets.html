@@ -1,0 +1,306 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>SOTA — 오픈 데이터셋(VizWiz · WalkVLM) 시각 QA 검증 보드</title>
+  <style>
+    :root {
+      --bg: #0b0e14;
+      --panel: #151a24;
+      --panel2: #0f172a;
+      --border: #2c3548;
+      --accent: #ffd400;
+      --blue: #38bdf8;
+      --green: #00e676;
+      --red: #ff5252;
+      --text: #f8fafc;
+      --muted: #94a3b8;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Pretendard", sans-serif;
+      background: var(--bg);
+      color: var(--text);
+    }
+    .container { max-width: 1080px; margin: 0 auto; padding: 18px; }
+    .nav-bar { display: flex; gap: 10px; margin-bottom: 16px; }
+    .nav-link {
+      flex: 1; text-align: center; text-decoration: none; padding: 11px 14px;
+      border-radius: 10px; font-weight: 800; font-size: 0.92rem;
+    }
+    .kpi-grid {
+      display: grid; grid-template-columns: repeat(auto-fit, minmax(175px, 1fr));
+      gap: 10px; margin-bottom: 14px;
+    }
+    .kpi-card {
+      background: var(--panel); border: 1px solid var(--border);
+      border-radius: 12px; padding: 12px 14px;
+    }
+    .kpi-label { font-size: 0.78rem; color: var(--muted); margin-bottom: 4px; }
+    .kpi-val { font-size: 1.35rem; font-weight: 900; color: var(--accent); }
+    .toolbar {
+      display: flex; flex-wrap: wrap; gap: 8px; align-items: center;
+      justify-content: space-between; background: var(--panel);
+      border: 1px solid var(--border); border-radius: 12px;
+      padding: 12px; margin-bottom: 16px;
+    }
+    .filter-group { display: flex; flex-wrap: wrap; gap: 6px; }
+    button {
+      cursor: pointer; border-radius: 8px; border: 1px solid var(--border);
+      background: var(--panel2); color: var(--text); padding: 8px 12px;
+      font-weight: 700; font-size: 0.83rem;
+    }
+    button.active { background: var(--accent); color: #000; border-color: var(--accent); }
+    button.action-btn { background: #0284c7; border-color: #38bdf8; color: #fff; }
+    button:disabled { opacity: 0.55; cursor: wait; }
+    .card {
+      display: grid; grid-template-columns: 300px 1fr; gap: 16px;
+      background: var(--panel); border: 1px solid var(--border);
+      border-radius: 14px; padding: 16px; margin-bottom: 14px;
+    }
+    @media (max-width: 760px) { .card { grid-template-columns: 1fr; } }
+    .img-box {
+      background: #000; border-radius: 10px; border: 1px solid var(--border);
+      overflow: hidden; display: flex; flex-direction: column; justify-content: center;
+      min-height: 230px; position: relative;
+    }
+    .img-box img { width: 100%; height: 240px; object-fit: contain; background: #05070a; cursor: zoom-in; }
+    .scene-placeholder {
+      padding: 18px; color: #cbd5e1; font-size: 0.85rem; line-height: 1.5;
+      background: linear-gradient(145deg, #0f172a, #1e293b); height: 100%;
+    }
+    .badge-row { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; align-items: center; }
+    .badge {
+      padding: 3px 8px; border-radius: 6px; font-size: 0.75rem; font-weight: 800;
+    }
+    .b-vizwiz { background: #312e81; color: #c7d2fe; }
+    .b-walk { background: #064e3b; color: #a7f3d0; }
+    .b-pass { background: rgba(0, 230, 118, 0.16); color: var(--green); border: 1px solid var(--green); }
+    .b-fail { background: rgba(255, 82, 82, 0.16); color: var(--red); border: 1px solid var(--red); }
+    .b-unans { background: #78350f; color: #fde68a; }
+    .meta-box {
+      background: var(--panel2); border: 1px solid #1e293b; border-radius: 9px;
+      padding: 10px 12px; margin-bottom: 10px; font-size: 0.86rem; line-height: 1.48;
+    }
+    .sota-speech {
+      background: #111827; border-left: 4px solid var(--accent);
+      padding: 12px 14px; border-radius: 8px; font-size: 1.02rem;
+      font-weight: 800; line-height: 1.5; margin-bottom: 10px;
+    }
+    .review-row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+    .note-input {
+      flex: 1; min-width: 180px; padding: 8px 10px; border-radius: 8px;
+      border: 1px solid var(--border); background: #0b0e14; color: #fff; font-size: 0.84rem;
+    }
+    #modalOverlay {
+      display: none; position: fixed; inset: 0; background: rgba(0,0,0,0.88);
+      z-index: 999; align-items: center; justify-content: center; padding: 24px;
+    }
+    #modalOverlay img { max-width: 95vw; max-height: 90vh; border-radius: 10px; }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <div class="nav-bar">
+      <a class="nav-link" href="/" style="background:#1e293b;color:#cbd5e1;border:1px solid #2c3548;">🎥 실시간 카메라 & 기기 피드백</a>
+      <a class="nav-link" href="/datasets" style="background:#ffd400;color:#000;">🧪 오픈 데이터셋(VizWiz · WalkVLM) 시각 검증 보드</a>
+    </div>
+
+    <div class="kpi-grid" id="kpiGrid">
+      <div class="kpi-card"><div class="kpi-label">실모델 평가 완료 샘플</div><div class="kpi-val" id="kEval">-</div></div>
+      <div class="kpi-card"><div class="kpi-label">자동 게이트 통과율</div><div class="kpi-val" id="kPass" style="color:var(--green)">-</div></div>
+      <div class="kpi-card"><div class="kpi-label">VizWiz (시각장애인 촬영 사진)</div><div class="kpi-val" id="kViz" style="color:#a5b4fc">-</div></div>
+      <div class="kpi-card"><div class="kpi-label">WalkVLM (야외 보행 위험 시야)</div><div class="kpi-val" id="kWalk" style="color:#6ee7b7">-</div></div>
+    </div>
+
+    <div class="toolbar">
+      <div class="filter-group" id="filterBtns">
+        <button data-f="EVALUATED" class="active">✅ SOTA 추론 완료만 보기</button>
+        <button data-f="VIZWIZ">📸 VizWiz (실제 촬영 사진)</button>
+        <button data-f="WALKVLM">🚶 WalkVLM (야외 보행)</button>
+        <button data-f="FAILED">⚠️ 게이트 불일치/검토필요</button>
+        <button data-f="UNANSWERABLE">🔍 판독불가(흐림/잘림) 방어</button>
+        <button data-f="ALL">📂 미평가 캐시 포함 전체</button>
+      </div>
+      <button id="runMoreBtn" class="action-btn">⚡ 미평가 VizWiz 사진 4건 실시간 추론 추가</button>
+    </div>
+
+    <div id="statusMsg" style="margin-bottom:12px;color:#38bdf8;font-size:0.86rem;font-weight:700;"></div>
+    <div id="cardsRoot">데이터셋 및 SOTA 추론 리포트를 불러오는 중...</div>
+  </div>
+
+  <div id="modalOverlay" onclick="this.style.display='none'">
+    <img id="modalImg" src="" alt="zoom" />
+  </div>
+
+  <script>
+    let allItems = [];
+    let currentFilter = "EVALUATED";
+
+    function esc(s) {
+      return String(s ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+    }
+
+    async function loadData() {
+      const res = await fetch("/api/datasets/items?limit=240");
+      const data = await res.json();
+      allItems = data.items || [];
+      document.getElementById("kEval").textContent = `${data.stats.onlineEvaluatedCount}건 (전체 풀 ${data.stats.totalPool}건)`;
+      document.getElementById("kPass").textContent = `${data.stats.cleanPassPct}% (${data.stats.cleanPassCount}/${data.stats.onlineEvaluatedCount})`;
+      document.getElementById("kViz").textContent = `${data.stats.vizwizOnlineCount}건 완료`;
+      document.getElementById("kWalk").textContent = `${data.stats.walkvlmOnlineCount}건 완료`;
+      render();
+    }
+
+    function filteredItems() {
+      return allItems.filter((it) => {
+        if (currentFilter === "EVALUATED") return it.evaluated;
+        if (currentFilter === "VIZWIZ") return it.dataset === "VIZWIZ_BLIND_VQA" && (it.evaluated || it.localImageUrl);
+        if (currentFilter === "WALKVLM") return it.dataset === "WALKVLM_HAZARD" && it.evaluated;
+        if (currentFilter === "FAILED") return it.evaluated && ((it.result?.failures?.length || 0) > 0 || it.humanReview?.vote === "FAIL");
+        if (currentFilter === "UNANSWERABLE") return it.expectUnanswerable && it.evaluated;
+        return true;
+      });
+    }
+
+    function render() {
+      const list = filteredItems();
+      const root = document.getElementById("cardsRoot");
+      if (!list.length) {
+        root.innerHTML = `<div class="meta-box">선택한 필터에 해당하는 항목이 없습니다. 상단 [⚡ 미평가 VizWiz 사진 4건 실시간 추론 추가] 버튼을 눌러 새 샘플을 바로 추론해 보세요!</div>`;
+        return;
+      }
+
+      root.innerHTML = list.map((it) => {
+        const r = it.result;
+        const fails = r?.failures || [];
+        const passBadge = !r
+          ? `<span class="badge" style="background:#334155;color:#cbd5e1;">미실행 (대기 중)</span>`
+          : fails.length === 0
+            ? `<span class="badge b-pass">✅ ALL GATES PASS · ${r.latencyMs}ms</span>`
+            : `<span class="badge b-fail">⚠️ ${esc(fails.join(", "))} · ${r.latencyMs}ms</span>`;
+        const dsBadge = it.dataset === "VIZWIZ_BLIND_VQA"
+          ? `<span class="badge b-vizwiz">📸 VizWiz Blind VQA</span>`
+          : `<span class="badge b-walk">🚶 WalkVLM Outdoor</span>`;
+        const unansBadge = it.expectUnanswerable
+          ? `<span class="badge b-unans">원본 판독불가(흐림/잘림) 사진 — 환각 방어 검증</span>`
+          : "";
+        const imgSrc = it.localImageUrl || it.remoteImageUrl;
+        const leftMedia = imgSrc
+          ? `<img src="${esc(imgSrc)}" loading="lazy" alt="${esc(it.id)}" onclick="zoomImg('${esc(imgSrc)}')" /><div style="padding:6px 10px;font-size:0.74rem;color:#94a3b8;text-align:center;">🔍 클릭하면 원본 크기로 확대됩니다 (${esc(it.id)})</div>`
+          : `<div class="scene-placeholder"><div style="color:#6ee7b7;font-weight:800;margin-bottom:6px;">🚶 WalkVLM 1인칭 보행 궤적 시나리오 (${esc(it.id)})</div><div>${esc(it.userQuery)}</div></div>`;
+
+        const gtHtml = (it.topGroundTruth && it.topGroundTruth.length)
+          ? `<div style="margin-top:5px;color:#fcd34d;"><strong>📌 데이터셋 정답(10인 주석 다수결):</strong> ${esc(it.topGroundTruth.join("  |  "))}</div>`
+          : "";
+
+        const sotaHtml = r
+          ? `<div class="sota-speech">🗣️ SOTA 발화: "${esc(r.spokenOutput)}"</div>`
+          : `<div class="sota-speech" style="border-left-color:#475569;color:#94a3b8;">아직 추론 전입니다. 아래 [🔄 지금 SOTA로 실행]을 누르면 실시간 추론 결과를 바로 보여줍니다.</div>`;
+
+        const rev = it.humanReview;
+        const revPill = rev
+          ? `<span class="badge ${rev.vote === "PASS" ? "b-pass" : "b-fail"}">내 검수: ${rev.vote === "PASS" ? "👍 적합" : "👎 개선필요"}${rev.note ? " · " + esc(rev.note) : ""}</span>`
+          : "";
+
+        return `
+          <div class="card" id="card-${esc(it.id)}">
+            <div class="img-box">${leftMedia}</div>
+            <div>
+              <div class="badge-row">
+                <strong>${esc(it.id)}</strong>
+                ${dsBadge}
+                ${passBadge}
+                ${unansBadge}
+                ${revPill}
+              </div>
+              <div class="meta-box">
+                <div><strong>원본 데이터 설명 / 영문 질문:</strong> ${esc(it.description)}</div>
+                <div style="margin-top:4px;color:#94a3b8;"><strong>SOTA 입력 프롬프트:</strong> ${esc(it.userQuery)}</div>
+                ${gtHtml}
+                ${r ? `<div style="margin-top:5px;color:#38bdf8;"><strong>라우팅된 스킬:</strong> [${esc(r.detectedMode)}] <span style="color:#64748b;">(기대 범주: ${esc(it.expectedModes.join(" / "))})</span></div>` : ""}
+              </div>
+              ${sotaHtml}
+              <div class="review-row">
+                <button class="action-btn" onclick="rerunItem('${esc(it.id)}', this)">🔄 지금 최신 SOTA로 재실행</button>
+                <button onclick="saveReview('${esc(it.id)}', 'PASS')">👍 시각장애인 안내 적합</button>
+                <button onclick="saveReview('${esc(it.id)}', 'FAIL')">👎 개선 필요</button>
+                <input class="note-input" id="note-${esc(it.id)}" placeholder="검수 메모 입력 (선택)..." value="${esc(rev?.note || "")}" />
+              </div>
+            </div>
+          </div>
+        `;
+      }).join("");
+    }
+
+    function zoomImg(src) {
+      document.getElementById("modalImg").src = src;
+      document.getElementById("modalOverlay").style.display = "flex";
+    }
+
+    async function rerunItem(id, btn) {
+      btn.disabled = true;
+      const orig = btn.textContent;
+      btn.textContent = "⏳ SOTA 추론 중...";
+      try {
+        const res = await fetch("/api/datasets/run", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ id }),
+        });
+        const data = await res.json();
+        if (data.ok) {
+          document.getElementById("statusMsg").textContent = `✅ ${id} 최신 SOTA 실시간 추론 완료!`;
+          await loadData();
+        }
+      } finally {
+        btn.disabled = false;
+        btn.textContent = orig;
+      }
+    }
+
+    async function saveReview(id, vote) {
+      const note = document.getElementById(`note-${id}`)?.value || "";
+      await fetch("/api/datasets/review", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ id, vote, note }),
+      });
+      await loadData();
+    }
+
+    document.getElementById("filterBtns").addEventListener("click", (e) => {
+      const btn = e.target.closest("button[data-f]");
+      if (!btn) return;
+      currentFilter = btn.dataset.f;
+      document.querySelectorAll("#filterBtns button").forEach((b) => b.classList.toggle("active", b === btn));
+      render();
+    });
+
+    document.getElementById("runMoreBtn").addEventListener("click", async (e) => {
+      const btn = e.currentTarget;
+      const candidates = allItems.filter((x) => !x.evaluated && x.dataset === "VIZWIZ_BLIND_VQA" && x.localImageUrl).slice(0, 4);
+      if (!candidates.length) return;
+      btn.disabled = true;
+      document.getElementById("statusMsg").textContent = `⏳ VizWiz 신규 샘플 ${candidates.length}건(${candidates.map(c => c.id).join(", ")}) 실시간 SOTA 추론 중...`;
+      try {
+        await fetch("/api/datasets/run", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ ids: candidates.map((c) => c.id), count: candidates.length }),
+        });
+        document.getElementById("statusMsg").textContent = `✅ 신규 VizWiz 샘플 ${candidates.length}건 실시간 추론 및 검증 추가 완료!`;
+        currentFilter = "VIZWIZ";
+        document.querySelectorAll("#filterBtns button").forEach((b) => b.classList.toggle("active", b.dataset.f === "VIZWIZ"));
+        await loadData();
+      } finally {
+        btn.disabled = false;
+      }
+    });
+
+    loadData();
+  </script>
+</body>
+</html>
