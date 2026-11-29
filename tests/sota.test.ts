@@ -657,3 +657,24 @@ test("Companion Web Server HTTP API endpoints respond accurately", async () => {
     if (fs.existsSync(tmpStorePath)) fs.unlinkSync(tmpStorePath);
   }
 });
+
+test("SOTA Apple Design System enforces Cobalt Morning brand assets and Apple typography/color invariants", async () => {
+  const fs = await import("node:fs");
+  const path = await import("node:path");
+  const { sotaDesignSystem } = await import("../packages/design-system/tokens.ts");
+
+  assert.equal(sotaDesignSystem.colors.primary, "#0066cc");
+  assert.equal(sotaDesignSystem.colors.primaryOnDark, "#2997ff");
+  assert.equal(sotaDesignSystem.typography.body.fontSizePx, 17);
+
+  // Apple weight ladder rule: 300 / 400 / 600 / 700 only (weight 500 forbidden)
+  for (const token of Object.values(sotaDesignSystem.typography)) {
+    assert.notEqual(token.fontWeight as number, 500);
+  }
+
+  for (const relPath of Object.values(sotaDesignSystem.brand.assets)) {
+    assert.ok(fs.existsSync(path.resolve(process.cwd(), relPath)), `Missing brand asset: ${relPath}`);
+  }
+  assert.ok(fs.existsSync(path.resolve(process.cwd(), "DESIGN.md")));
+  assert.ok(fs.existsSync(path.resolve(process.cwd(), "packages/design-system/tokens.css")));
+});

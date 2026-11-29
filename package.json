@@ -1,8 +1,28 @@
 {
   "name": "sota",
   "version": "0.1.0",
-  "description": "Open-source AI Smart Glass companion for visually impaired users (Korea PoC & MVP)",
+  "description": "Open-source AI smart-glass companion for blind and low-vision independence",
   "license": "Apache-2.0",
+  "homepage": "https://github.com/iceberg-1234/SOTA#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/iceberg-1234/SOTA.git"
+  },
+  "bugs": {
+    "url": "https://github.com/iceberg-1234/SOTA/issues"
+  },
+  "keywords": [
+    "accessibility",
+    "a11y",
+    "assistive-technology",
+    "smart-glasses",
+    "android-xr",
+    "blind",
+    "low-vision",
+    "gemini-api",
+    "multimodal-ai",
+    "wayfinding"
+  ],
   "type": "module",
   "scripts": {
     "start": "node --experimental-strip-types apps/companion-web/server.ts",
