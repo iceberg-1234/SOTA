@@ -2,7 +2,7 @@
 
 <img src="./assets/brand/sota-logo.svg" width="96" height="96" alt="SOTA Cobalt Morning Logo: Luminous white horizon orb on an electric cobalt morning sky" />
 
-# SOTA — Open-Source AI Smart-Glass Companion for Blind & Low-Vision Independence
+# SOTA — Open-Source AI Smart-Glass Companion for Blind & Low-Vision
 
 ![License: Apache-2.0](https://img.shields.io/badge/License-Apache%202.0-blue.svg)
 ![Release Stage](https://img.shields.io/badge/Stage-v0.2.0--poc%20(Field%20Alpha)-amber.svg)
