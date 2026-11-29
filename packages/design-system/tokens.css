@@ -1,0 +1,513 @@
+/* SOTA Design System — Cobalt Morning Brand Mark + Apple Editorial System (getdesign.md) */
+
+:root {
+  /* Brand Mark Tokens (Isolated strictly to SOTA Cobalt Morning logo artifacts) */
+  --sota-logo-cobalt-start: #1d4ed8;
+  --sota-logo-cobalt-mid: #2563eb;
+  --sota-logo-sky-end: #38bdf8;
+
+  /* Apple Surface & Action Palette — Single Interactive Accent (#0066cc) */
+  --sota-color-primary: #0066cc;
+  --sota-color-primary-focus: #0071e3;
+  --sota-color-primary-on-dark: #2997ff;
+  --sota-color-ink: #1d1d1f;
+  --sota-color-body: #1d1d1f;
+  --sota-color-body-on-dark: #ffffff;
+  --sota-color-body-muted: #cccccc;
+  --sota-color-ink-muted-80: #333333;
+  --sota-color-ink-muted-48: #7a7a7a;
+  --sota-color-divider-soft: #f0f0f0;
+  --sota-color-hairline: #e0e0e0;
+  --sota-color-canvas: #ffffff;
+  --sota-color-canvas-parchment: #f5f5f7;
+  --sota-color-surface-pearl: #fafafc;
+  --sota-color-surface-tile-1: #272729;
+  --sota-color-surface-tile-2: #2a2a2c;
+  --sota-color-surface-tile-3: #252527;
+  --sota-color-surface-black: #000000;
+  --sota-color-chip-translucent: rgba(210, 210, 215, 0.64);
+  --sota-color-on-primary: #ffffff;
+  --sota-color-on-dark: #ffffff;
+
+  /* Font Stacks */
+  --sota-font-display: "SF Pro Display", system-ui, -apple-system, BlinkMacSystemFont, "Inter", "Pretendard", sans-serif;
+  --sota-font-text: "SF Pro Text", system-ui, -apple-system, BlinkMacSystemFont, "Inter", "Pretendard", sans-serif;
+  --sota-font-mono: "SF Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+
+  /* Radii Grammar (0 / 5 / 8 / 11 / 18 / 9999px) */
+  --sota-radius-none: 0px;
+  --sota-radius-xs: 5px;
+  --sota-radius-sm: 8px;
+  --sota-radius-md: 11px;
+  --sota-radius-lg: 18px;
+  --sota-radius-pill: 9999px;
+
+  /* Spacing Rhythm (8px structural grid + 17px/21px typographic constants) */
+  --sota-space-xxs: 4px;
+  --sota-space-xs: 8px;
+  --sota-space-sm: 12px;
+  --sota-space-md: 17px;
+  --sota-space-lg: 24px;
+  --sota-space-xl: 32px;
+  --sota-space-xxl: 48px;
+  --sota-space-section: 80px;
+
+  /* Container Widths */
+  --sota-container-editorial: 980px;
+  --sota-container-wide: 1440px;
+
+  /* Elevation — Single Product Shadow Only */
+  --sota-shadow-product: 3px 5px 30px 0 rgba(0, 0, 0, 0.22);
+  --sota-backdrop-frosted: saturate(180%) blur(20px);
+}
+
+*, *::before, *::after {
+  box-sizing: border-box;
+}
+
+html {
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  text-rendering: optimizeLegibility;
+}
+
+body.sota-page {
+  margin: 0;
+  background-color: var(--sota-color-canvas);
+  color: var(--sota-color-body);
+  font-family: var(--sota-font-text);
+  font-size: 17px;
+  font-weight: 400;
+  line-height: 1.47;
+  letter-spacing: -0.374px;
+}
+
+/* Typography Scale (Weight Ladder: 300 / 400 / 600 / 700 — Never 500) */
+.sota-hero-display {
+  margin: 0;
+  font-family: var(--sota-font-display);
+  font-size: 56px;
+  font-weight: 600;
+  line-height: 1.07;
+  letter-spacing: -0.28px;
+}
+
+.sota-display-lg {
+  margin: 0;
+  font-family: var(--sota-font-display);
+  font-size: 40px;
+  font-weight: 600;
+  line-height: 1.1;
+  letter-spacing: 0;
+}
+
+.sota-display-md {
+  margin: 0;
+  font-family: var(--sota-font-text);
+  font-size: 34px;
+  font-weight: 600;
+  line-height: 1.24;
+  letter-spacing: -0.374px;
+}
+
+.sota-lead {
+  margin: 0;
+  font-family: var(--sota-font-display);
+  font-size: 28px;
+  font-weight: 400;
+  line-height: 1.14;
+  letter-spacing: 0.196px;
+}
+
+.sota-lead-airy {
+  margin: 0;
+  font-family: var(--sota-font-text);
+  font-size: 24px;
+  font-weight: 300;
+  line-height: 1.5;
+  letter-spacing: 0;
+}
+
+.sota-tagline {
+  margin: 0;
+  font-family: var(--sota-font-display);
+  font-size: 21px;
+  font-weight: 600;
+  line-height: 1.19;
+  letter-spacing: 0.231px;
+}
+
+.sota-body {
+  margin: 0;
+  font-family: var(--sota-font-text);
+  font-size: 17px;
+  font-weight: 400;
+  line-height: 1.47;
+  letter-spacing: -0.374px;
+}
+
+.sota-body-strong {
+  font-family: var(--sota-font-text);
+  font-size: 17px;
+  font-weight: 600;
+  line-height: 1.24;
+  letter-spacing: -0.374px;
+}
+
+.sota-dense-link {
+  font-family: var(--sota-font-text);
+  font-size: 17px;
+  font-weight: 400;
+  line-height: 2.41;
+  letter-spacing: 0;
+}
+
+.sota-caption {
+  margin: 0;
+  font-family: var(--sota-font-text);
+  font-size: 14px;
+  font-weight: 400;
+  line-height: 1.43;
+  letter-spacing: -0.224px;
+}
+
+.sota-caption-strong {
+  font-family: var(--sota-font-text);
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1.29;
+  letter-spacing: -0.224px;
+}
+
+.sota-fine-print {
+  margin: 0;
+  font-family: var(--sota-font-text);
+  font-size: 12px;
+  font-weight: 400;
+  line-height: 1.33;
+  letter-spacing: -0.12px;
+}
+
+.sota-micro-legal {
+  margin: 0;
+  font-family: var(--sota-font-text);
+  font-size: 10px;
+  font-weight: 400;
+  line-height: 1.3;
+  letter-spacing: -0.08px;
+}
+
+/* Navigation Bars */
+.sota-global-nav {
+  background-color: var(--sota-color-surface-black);
+  color: var(--sota-color-on-dark);
+  height: 44px;
+  width: 100%;
+  display: flex;
+  align-items: center;
+}
+
+.sota-global-nav-inner {
+  max-width: var(--sota-container-editorial);
+  width: 100%;
+  margin: 0 auto;
+  padding: 0 var(--sota-space-lg);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 20px;
+}
+
+.sota-global-nav a {
+  color: rgba(255, 255, 255, 0.88);
+  text-decoration: none;
+  font-family: var(--sota-font-text);
+  font-size: 12px;
+  font-weight: 400;
+  line-height: 1;
+  letter-spacing: -0.12px;
+}
+
+.sota-global-nav a:focus-visible {
+  outline: 2px solid var(--sota-color-primary-focus);
+  outline-offset: 4px;
+  border-radius: var(--sota-radius-xs);
+}
+
+.sota-sub-nav-frosted {
+  position: sticky;
+  top: 0;
+  z-index: 40;
+  height: 52px;
+  width: 100%;
+  background-color: rgba(245, 245, 247, 0.8);
+  -webkit-backdrop-filter: var(--sota-backdrop-frosted);
+  backdrop-filter: var(--sota-backdrop-frosted);
+  border-bottom: 1px solid rgba(0, 0, 0, 0.08);
+  display: flex;
+  align-items: center;
+}
+
+.sota-sub-nav-inner {
+  max-width: var(--sota-container-editorial);
+  width: 100%;
+  margin: 0 auto;
+  padding: 0 var(--sota-space-lg);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sota-space-lg);
+}
+
+/* Full-Bleed Alternating Tiles (Color Shift Is the Divider — 0px Radius) */
+.sota-tile-light {
+  background-color: var(--sota-color-canvas);
+  color: var(--sota-color-ink);
+  border-radius: var(--sota-radius-none);
+  padding: var(--sota-space-section) var(--sota-space-lg);
+}
+
+.sota-tile-parchment {
+  background-color: var(--sota-color-canvas-parchment);
+  color: var(--sota-color-ink);
+  border-radius: var(--sota-radius-none);
+  padding: var(--sota-space-section) var(--sota-space-lg);
+}
+
+.sota-tile-dark {
+  background-color: var(--sota-color-surface-tile-1);
+  color: var(--sota-color-on-dark);
+  border-radius: var(--sota-radius-none);
+  padding: var(--sota-space-section) var(--sota-space-lg);
+}
+
+.sota-tile-dark-2 {
+  background-color: var(--sota-color-surface-tile-2);
+  color: var(--sota-color-on-dark);
+  border-radius: var(--sota-radius-none);
+  padding: var(--sota-space-section) var(--sota-space-lg);
+}
+
+.sota-tile-dark-3 {
+  background-color: var(--sota-color-surface-tile-3);
+  color: var(--sota-color-on-dark);
+  border-radius: var(--sota-radius-none);
+  padding: var(--sota-space-section) var(--sota-space-lg);
+}
+
+.sota-container-editorial {
+  max-width: var(--sota-container-editorial);
+  margin: 0 auto;
+}
+
+.sota-container-wide {
+  max-width: var(--sota-container-wide);
+  margin: 0 auto;
+}
+
+/* Buttons & Links (Single Action Blue #0066cc, Full Pill CTA, scale(0.95) Active) */
+.sota-btn-primary,
+.sota-btn-secondary-pill,
+.sota-btn-store-hero,
+.sota-btn-dark-utility,
+.sota-btn-pearl-capsule {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 44px;
+  cursor: pointer;
+  text-decoration: none;
+  border: none;
+  transition: transform 0.14s ease;
+}
+
+.sota-btn-primary {
+  background-color: var(--sota-color-primary);
+  color: var(--sota-color-on-primary);
+  font-family: var(--sota-font-text);
+  font-size: 17px;
+  font-weight: 400;
+  line-height: 1.24;
+  letter-spacing: -0.374px;
+  border-radius: var(--sota-radius-pill);
+  padding: 11px 22px;
+}
+
+.sota-btn-secondary-pill {
+  background-color: transparent;
+  color: var(--sota-color-primary);
+  border: 1px solid var(--sota-color-primary);
+  font-family: var(--sota-font-text);
+  font-size: 17px;
+  font-weight: 400;
+  line-height: 1.24;
+  letter-spacing: -0.374px;
+  border-radius: var(--sota-radius-pill);
+  padding: 11px 22px;
+}
+
+.sota-tile-dark .sota-btn-secondary-pill,
+.sota-tile-dark-2 .sota-btn-secondary-pill {
+  color: var(--sota-color-primary-on-dark);
+  border-color: var(--sota-color-primary-on-dark);
+}
+
+.sota-btn-store-hero {
+  background-color: var(--sota-color-primary);
+  color: var(--sota-color-on-primary);
+  font-family: var(--sota-font-text);
+  font-size: 18px;
+  font-weight: 300;
+  line-height: 1;
+  letter-spacing: 0;
+  border-radius: var(--sota-radius-pill);
+  padding: 14px 28px;
+}
+
+.sota-btn-dark-utility {
+  background-color: var(--sota-color-ink);
+  color: var(--sota-color-on-dark);
+  font-family: var(--sota-font-text);
+  font-size: 14px;
+  font-weight: 400;
+  line-height: 1.29;
+  letter-spacing: -0.224px;
+  border-radius: var(--sota-radius-sm);
+  min-height: 34px;
+  padding: 8px 15px;
+}
+
+.sota-btn-pearl-capsule {
+  background-color: var(--sota-color-surface-pearl);
+  color: var(--sota-color-ink-muted-80);
+  border: 3px solid var(--sota-color-divider-soft);
+  font-family: var(--sota-font-text);
+  font-size: 14px;
+  font-weight: 400;
+  line-height: 1.29;
+  letter-spacing: -0.224px;
+  border-radius: var(--sota-radius-md);
+  min-height: 36px;
+  padding: 8px 14px;
+}
+
+.sota-btn-primary:active,
+.sota-btn-secondary-pill:active,
+.sota-btn-store-hero:active,
+.sota-btn-dark-utility:active,
+.sota-btn-pearl-capsule:active {
+  transform: scale(0.95);
+}
+
+.sota-btn-primary:focus-visible,
+.sota-btn-secondary-pill:focus-visible,
+.sota-btn-store-hero:focus-visible,
+.sota-btn-dark-utility:focus-visible,
+.sota-btn-pearl-capsule:focus-visible {
+  outline: 2px solid var(--sota-color-primary-focus);
+  outline-offset: 2px;
+}
+
+.sota-link {
+  color: var(--sota-color-primary);
+  text-decoration: none;
+  font-size: 17px;
+  font-weight: 400;
+  letter-spacing: -0.374px;
+}
+
+.sota-link-on-dark {
+  color: var(--sota-color-primary-on-dark);
+  text-decoration: none;
+  font-size: 17px;
+  font-weight: 400;
+  letter-spacing: -0.374px;
+}
+
+/* Utility Cards & Option Chips (Zero Drop-Shadow on UI Cards) */
+.sota-utility-card {
+  background-color: var(--sota-color-canvas);
+  color: var(--sota-color-ink);
+  border: 1px solid var(--sota-color-hairline);
+  border-radius: var(--sota-radius-lg);
+  padding: var(--sota-space-lg);
+}
+
+.sota-option-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sota-space-xs);
+  background-color: var(--sota-color-canvas);
+  color: var(--sota-color-ink);
+  border: 1px solid var(--sota-color-hairline);
+  border-radius: var(--sota-radius-pill);
+  padding: 12px 16px;
+  font-size: 14px;
+  font-weight: 400;
+  letter-spacing: -0.224px;
+}
+
+.sota-option-chip.is-selected {
+  border: 2px solid var(--sota-color-primary-focus);
+}
+
+/* Single Product Elevation — Reserved Only for Hardware Renders & Standalone Brand Icon */
+.sota-product-elevated {
+  box-shadow: var(--sota-shadow-product);
+}
+
+/* X (Build-in-Public) 16:9 Social Content Card Frames */
+.sota-content-frame-16x9 {
+  aspect-ratio: 16 / 9;
+  width: 100%;
+  padding: var(--sota-space-xxl);
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  border: 1px solid var(--sota-color-hairline);
+  border-radius: var(--sota-radius-lg);
+}
+
+.sota-content-frame-16x9.is-parchment {
+  background-color: var(--sota-color-canvas-parchment);
+  color: var(--sota-color-ink);
+}
+
+.sota-content-frame-16x9.is-dark {
+  background-color: var(--sota-color-surface-tile-1);
+  color: var(--sota-color-on-dark);
+  border-color: transparent;
+}
+
+/* Footer */
+.sota-footer {
+  background-color: var(--sota-color-canvas-parchment);
+  color: var(--sota-color-ink-muted-80);
+  padding: 64px var(--sota-space-lg);
+}
+
+/* Responsive Breakpoints */
+@media (max-width: 1068px) {
+  .sota-hero-display { font-size: 40px; letter-spacing: 0; }
+}
+
+@media (max-width: 735px) {
+  .sota-tile-light,
+  .sota-tile-parchment,
+  .sota-tile-dark,
+  .sota-tile-dark-2,
+  .sota-tile-dark-3 {
+    padding: var(--sota-space-xxl) var(--sota-space-md);
+  }
+}
+
+@media (max-width: 640px) {
+  .sota-hero-display { font-size: 34px; letter-spacing: -0.374px; }
+  .sota-display-lg { font-size: 28px; }
+  .sota-lead { font-size: 21px; }
+  .sota-content-frame-16x9 { aspect-ratio: auto; padding: var(--sota-space-lg); gap: var(--sota-space-lg); }
+}
+
+@media (max-width: 419px) {
+  .sota-hero-display { font-size: 28px; }
+}

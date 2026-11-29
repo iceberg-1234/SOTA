@@ -1,0 +1,549 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>SOTA — Design System &amp; Product Introduction Reference</title>
+  <link rel="icon" type="image/svg+xml" href="../../assets/brand/sota-logo.svg" />
+  <link rel="stylesheet" href="./tokens.css" />
+  <style>
+    .nav-links {
+      display: flex;
+      align-items: center;
+      gap: 28px;
+      list-style: none;
+      margin: 0;
+      padding: 0;
+    }
+    .sub-actions {
+      display: flex;
+      align-items: center;
+      gap: 20px;
+    }
+    .sub-actions a.util-link {
+      color: var(--sota-color-ink);
+      text-decoration: none;
+      font-size: 14px;
+      letter-spacing: -0.224px;
+    }
+    .hero-stack {
+      text-align: center;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      padding-top: 16px;
+    }
+    .hero-mark {
+      width: 104px;
+      height: 104px;
+      border-radius: 24px;
+      margin-bottom: 32px;
+      display: block;
+    }
+    .cta-pair {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: center;
+      gap: 16px;
+      margin-top: 28px;
+    }
+    .grid-2 {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 24px;
+    }
+    .grid-3 {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 20px;
+    }
+    .grid-4 {
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 20px;
+    }
+    .arch-box {
+      background-color: var(--sota-color-surface-tile-2);
+      border-radius: var(--sota-radius-lg);
+      padding: 32px;
+    }
+    .mono-code {
+      font-family: var(--sota-font-mono);
+      font-size: 13px;
+      line-height: 1.6;
+      color: var(--sota-color-body-muted);
+      background-color: var(--sota-color-surface-tile-3);
+      padding: 16px 20px;
+      border-radius: var(--sota-radius-sm);
+      overflow-x: auto;
+      margin-top: 16px;
+    }
+    .swatch-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(190px, 1fr));
+      gap: 16px;
+    }
+    .swatch-chip {
+      height: 64px;
+      border-radius: var(--sota-radius-sm);
+      border: 1px solid rgba(0, 0, 0, 0.08);
+      margin-bottom: 12px;
+    }
+    .type-table {
+      width: 100%;
+      border-collapse: collapse;
+    }
+    .type-table th,
+    .type-table td {
+      text-align: left;
+      padding: 20px 12px;
+      border-bottom: 1px solid var(--sota-color-hairline);
+      vertical-align: baseline;
+    }
+    .type-table th {
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--sota-color-ink-muted-48);
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+    }
+    .token-pill {
+      font-family: var(--sota-font-mono);
+      font-size: 12px;
+      color: var(--sota-color-ink-muted-80);
+      background-color: var(--sota-color-canvas-parchment);
+      padding: 4px 8px;
+      border-radius: var(--sota-radius-xs);
+      white-space: nowrap;
+    }
+    .clearspace-demo {
+      display: inline-flex;
+      padding: 40px;
+      border: 1px dashed var(--sota-color-hairline);
+      border-radius: var(--sota-radius-lg);
+      background-color: var(--sota-color-canvas-parchment);
+    }
+    .footer-cols {
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 24px;
+      padding-bottom: 32px;
+      border-bottom: 1px solid var(--sota-color-hairline);
+      margin-bottom: 20px;
+    }
+    .footer-cols ul {
+      list-style: none;
+      padding: 0;
+      margin: 8px 0 0;
+    }
+    .footer-cols a {
+      color: var(--sota-color-ink-muted-80);
+      text-decoration: none;
+    }
+    @media (max-width: 833px) {
+      .nav-links { display: none; }
+      .grid-4, .grid-3, .grid-2, .footer-cols { grid-template-columns: 1fr; }
+    }
+  </style>
+</head>
+<body class="sota-page">
+
+  <!-- 1. Apple Global Nav (44px, Pure Black #000000, Monochrome Mark) -->
+  <nav class="sota-global-nav" aria-label="Global">
+    <div class="sota-global-nav-inner">
+      <a href="#overview" aria-label="SOTA Home" style="display:inline-flex;align-items:center;gap:8px;color:#ffffff;">
+        <svg width="18" height="18" viewBox="0 0 512 512" fill="currentColor" aria-hidden="true">
+          <defs>
+            <mask id="navMono">
+              <rect width="512" height="512" fill="white" />
+              <path d="M 60 278 C 102 292, 132 304, 168 308 C 266 318, 356 242, 456 250" fill="none" stroke="black" stroke-width="26" stroke-linecap="round" />
+              <path d="M 60 374 C 156 368, 224 318, 286 276" fill="none" stroke="black" stroke-width="26" stroke-linecap="round" />
+            </mask>
+          </defs>
+          <circle cx="256" cy="256" r="200" mask="url(#navMono)" />
+        </svg>
+        <span style="font-weight:600;letter-spacing:-0.12px;">SOTA</span>
+      </a>
+      <ul class="nav-links">
+        <li><a href="#overview">Overview</a></li>
+        <li><a href="#architecture">Architecture</a></li>
+        <li><a href="#daily-life">Daily Scenarios</a></li>
+        <li><a href="#content-frames">X Content Kit</a></li>
+        <li><a href="#brand-tokens">Brand &amp; Tokens</a></li>
+        <li><a href="#typography">Typography</a></li>
+      </ul>
+      <a href="https://github.com/iceberg-1234/SOTA" target="_blank" rel="noreferrer">GitHub</a>
+    </div>
+  </nav>
+
+  <!-- 2. Frosted Parchment Sub-Nav (52px, Sticky, Single #0066cc Pill CTA) -->
+  <div class="sota-sub-nav-frosted">
+    <div class="sota-sub-nav-inner">
+      <p class="sota-tagline">SOTA Design System</p>
+      <div class="sub-actions">
+        <a class="util-link" href="#brand-tokens">Tokens</a>
+        <a class="util-link" href="#typography">Type Scale</a>
+        <a class="sota-btn-primary" style="min-height:32px;padding:6px 15px;font-size:12px;letter-spacing:-0.12px;" href="https://github.com/iceberg-1234/SOTA" target="_blank" rel="noreferrer">View Repository</a>
+      </div>
+    </div>
+  </div>
+
+  <!-- 3. Light Hero Tile (Introduction Page Reference) -->
+  <section id="overview" class="sota-tile-light">
+    <div class="sota-container-editorial hero-stack">
+      <img class="hero-mark sota-product-elevated" src="../../assets/brand/sota-logo.svg" alt="SOTA Cobalt Morning Logo" />
+      <h1 class="sota-hero-display" style="max-width:780px;">Independence at eye level.</h1>
+      <p class="sota-lead" style="max-width:680px;margin-top:17px;color:var(--sota-color-ink-muted-80);">
+        An open-source AI smart-glass companion built for blind and low-vision daily life — across every city and language.
+      </p>
+      <div class="cta-pair">
+        <a class="sota-btn-store-hero" href="https://github.com/iceberg-1234/SOTA" target="_blank" rel="noreferrer">Explore on GitHub</a>
+        <a class="sota-btn-secondary-pill" href="#brand-tokens">Inspect Design System</a>
+      </div>
+      <p class="sota-fine-print" style="margin-top:24px;color:var(--sota-color-ink-muted-48);">
+        Apache-2.0 Open Source  ·  Android XR Ready  ·  Sub-2s Multimodal Guidance
+      </p>
+    </div>
+  </section>
+
+  <!-- 4. Alternating Dark Tile (#272729 — Surface Color Shift Is the Divider) -->
+  <section id="architecture" class="sota-tile-dark">
+    <div class="sota-container-editorial">
+      <div style="text-align:center;margin-bottom:48px;">
+        <p class="sota-tagline" style="color:var(--sota-color-body-muted);margin-bottom:8px;">2-Layer Safety Architecture</p>
+        <h2 class="sota-display-lg">Probabilistic sight. Deterministic trust.</h2>
+        <p class="sota-lead-airy" style="max-width:660px;margin:17px auto 0;color:var(--sota-color-body-muted);">
+          When an expiration stamp faces away from the camera, standard vision models guess. SOTA coaches you to rotate the bottle half a turn.
+        </p>
+      </div>
+
+      <div class="grid-2">
+        <div class="arch-box">
+          <p class="sota-tagline">Layer 1 — Context-Gated Perception</p>
+          <p class="sota-body" style="color:var(--sota-color-body-muted);margin-top:12px;">
+            Injects deep Orientation &amp; Mobility playbooks only for the top 4 active skills, sustaining sub-2-second response latency on Gemini Flash-Lite.
+          </p>
+          <div class="mono-code">[SMART_READER | item=Milk, unreadableReason=WRONG_SIDE]</div>
+        </div>
+        <div class="arch-box">
+          <p class="sota-tagline">Layer 2 — Anti-Hallucination Guard</p>
+          <p class="sota-body" style="color:var(--sota-color-body-muted);margin-top:12px;">
+            Verifies transit doors, calendar dates, and spatial geometry deterministically before the Priority Audio Arbiter speaks a single syllable.
+          </p>
+          <p style="margin-top:17px;">
+            <a class="sota-link-on-dark" href="https://github.com/iceberg-1234/SOTA" target="_blank" rel="noreferrer">Read architecture guide &gt;</a>
+          </p>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 5. Parchment Utility Card Grid (#f5f5f7 Canvas + 18px Hairline Cards, Zero Shadows) -->
+  <section id="daily-life" class="sota-tile-parchment">
+    <div class="sota-container-wide">
+      <div style="text-align:center;margin-bottom:48px;">
+        <h2 class="sota-display-lg">Designed for occupied hands.</h2>
+        <p class="sota-body" style="max-width:600px;margin:12px auto 0;color:var(--sota-color-ink-muted-80);">
+          White utility cards sit at 18px radius on Parchment (#f5f5f7) with a 1px hairline border and zero drop-shadow.
+        </p>
+      </div>
+
+      <div class="grid-4">
+        <article class="sota-utility-card">
+          <p class="sota-caption-strong" style="color:var(--sota-color-ink-muted-48);margin-bottom:8px;">MOBILITY</p>
+          <h3 class="sota-tagline">Shoreline Re-alignment</h3>
+          <p class="sota-body" style="margin-top:12px;color:var(--sota-color-ink-muted-80);">
+            Guides how to dodge e-scooters on tactile paving and safely re-align with the tactile line afterward.
+          </p>
+        </article>
+        <article class="sota-utility-card">
+          <p class="sota-caption-strong" style="color:var(--sota-color-ink-muted-48);margin-bottom:8px;">PUBLIC TRANSIT</p>
+          <h3 class="sota-tagline">Platform to Transfer Door</h3>
+          <p class="sota-body" style="margin-top:12px;color:var(--sota-color-ink-muted-80);">
+            Distinguishes queued buses, calculates steps to fast-transfer doors, and alerts one stop before arrival.
+          </p>
+        </article>
+        <article class="sota-utility-card">
+          <p class="sota-caption-strong" style="color:var(--sota-color-ink-muted-48);margin-bottom:8px;">HOME &amp; MEDS</p>
+          <h3 class="sota-tagline">Identical-Touch Containers</h3>
+          <p class="sota-body" style="margin-top:12px;color:var(--sota-color-ink-muted-80);">
+            Separates morning vs. evening prescriptions, shampoo vs. body wash, and verified expiration dates.
+          </p>
+        </article>
+        <article class="sota-utility-card">
+          <p class="sota-caption-strong" style="color:var(--sota-color-ink-muted-48);margin-bottom:8px;">GLOBAL OPEN SOURCE</p>
+          <h3 class="sota-tagline">Country Locale Packs</h3>
+          <p class="sota-body" style="margin-top:12px;color:var(--sota-color-ink-muted-80);">
+            English-core reasoning paired with pluggable local transit feeds, date laws, and natural spoken idioms.
+          </p>
+        </article>
+      </div>
+    </div>
+  </section>
+
+  <!-- 6. X (Build-in-Public) 16:9 Content Card Templates -->
+  <section id="content-frames" class="sota-tile-light">
+    <div class="sota-container-wide">
+      <div style="margin-bottom:32px;">
+        <p class="sota-caption-strong" style="color:var(--sota-color-ink-muted-48);margin-bottom:8px;">CONTENT TEMPLATES</p>
+        <h2 class="sota-display-md">X Build-in-Public Visual Frames (16:9)</h2>
+        <p class="sota-body" style="color:var(--sota-color-ink-muted-80);margin-top:8px;">
+          Reusable light and dark editorial cards for daily engineering logs. Cobalt Morning stays strictly inside the 36px corner badge.
+        </p>
+      </div>
+
+      <div class="grid-2">
+        <!-- Light Content Card -->
+        <div class="sota-content-frame-16x9 is-parchment">
+          <div style="display:flex;align-items:center;justify-content:space-between;">
+            <div style="display:flex;align-items:center;gap:10px;">
+              <img src="../../assets/brand/sota-logo.svg" width="36" height="36" style="border-radius:8px;" alt="SOTA" />
+              <span class="sota-caption-strong">SOTA Engineering Log  ·  Ep. 04</span>
+            </div>
+            <span class="token-pill" style="background:#ffffff;">&lt; 2.0s Latency</span>
+          </div>
+          <div>
+            <h3 class="sota-display-md">16 Domain Skills. 4 Active in Context.</h3>
+            <p class="sota-body" style="margin-top:12px;color:var(--sota-color-ink-muted-80);">
+              Tier-1 keeps a 12-token router line per skill; Tier-2 injects full O&amp;M playbooks only for the active scene window.
+            </p>
+          </div>
+          <div style="display:flex;justify-content:space-between;align-items:center;">
+            <span class="sota-fine-print" style="color:var(--sota-color-ink-muted-48);">github.com/iceberg-1234/SOTA</span>
+            <span class="sota-caption-strong" style="color:var(--sota-color-primary);">Apache-2.0</span>
+          </div>
+        </div>
+
+        <!-- Dark Content Card -->
+        <div class="sota-content-frame-16x9 is-dark">
+          <div style="display:flex;align-items:center;justify-content:space-between;">
+            <div style="display:flex;align-items:center;gap:10px;">
+              <img src="../../assets/brand/sota-logo.svg" width="36" height="36" style="border-radius:8px;" alt="SOTA" />
+              <span class="sota-caption-strong">SOTA Voice Sanitizer  ·  Ep. 05</span>
+            </div>
+            <span style="font-size:12px;color:var(--sota-color-primary-on-dark);">TTS Comparison</span>
+          </div>
+          <div>
+            <p class="sota-caption" style="color:var(--sota-color-body-muted);">Raw Model Output (Unusable on Screen Readers)</p>
+            <div class="mono-code" style="margin-top:6px;margin-bottom:16px;">[Line 2] Gangnam -&gt; Gyodae (1/4)</div>
+            <p class="sota-caption" style="color:var(--sota-color-primary-on-dark);">SOTA Spoken Companion Output</p>
+            <p class="sota-tagline" style="margin-top:6px;">"Board Line 2 toward Gyodae, one stop away."</p>
+          </div>
+          <div style="display:flex;justify-content:space-between;align-items:center;">
+            <span class="sota-fine-print" style="color:var(--sota-color-body-muted);">packages/core/agent-harness.ts</span>
+            <span class="sota-caption-strong" style="color:var(--sota-color-primary-on-dark);">Zero Symbols</span>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 7. Brand Mark & Color Token Spec -->
+  <section id="brand-tokens" class="sota-tile-parchment">
+    <div class="sota-container-editorial">
+      <p class="sota-caption-strong" style="color:var(--sota-color-ink-muted-48);margin-bottom:8px;">01 · BRAND &amp; COLOR SYSTEM</p>
+      <h2 class="sota-display-lg">Cobalt Morning Mark &amp; Apple Surfaces</h2>
+      <p class="sota-body" style="margin-top:12px;margin-bottom:32px;color:var(--sota-color-ink-muted-80);">
+        Cobalt Morning is isolated strictly to the logo mark. All UI chrome, typography, and interactive controls adhere to the Apple single-accent palette.
+      </p>
+
+      <div class="grid-3" style="margin-bottom:48px;">
+        <div class="sota-utility-card">
+          <div class="clearspace-demo">
+            <img src="../../assets/brand/sota-logo.svg" width="80" height="80" alt="Primary Cobalt Morning Mark" />
+          </div>
+          <p class="sota-body-strong" style="margin-top:17px;">Primary Mark (Cobalt Morning)</p>
+          <p class="sota-caption" style="margin-top:4px;color:var(--sota-color-ink-muted-48);">
+            assets/brand/sota-logo.svg  ·  8.8:1 WCAG AAA contrast  ·  0.5x clear space
+          </p>
+        </div>
+
+        <div class="sota-utility-card">
+          <div class="clearspace-demo" style="background:#ffffff;">
+            <img src="../../assets/brand/sota-mark-monochrome.svg" width="80" height="80" alt="Monochrome SOTA Mark on Light" />
+          </div>
+          <p class="sota-body-strong" style="margin-top:17px;">Monochrome Ink (#1d1d1f)</p>
+          <p class="sota-caption" style="margin-top:4px;color:var(--sota-color-ink-muted-48);">
+            assets/brand/sota-mark-monochrome.svg  ·  Print, stamps &amp; 16px favicons
+          </p>
+        </div>
+
+        <div class="sota-utility-card" style="background:var(--sota-color-surface-tile-1);color:#ffffff;border-color:transparent;">
+          <div class="clearspace-demo" style="background:#000000;border-color:#3a3a3c;">
+            <svg width="80" height="80" viewBox="0 0 512 512" fill="#ffffff" role="img" aria-label="Monochrome SOTA Mark on Dark">
+              <defs>
+                <mask id="specMono">
+                  <rect width="512" height="512" fill="white" />
+                  <path d="M 60 278 C 102 292, 132 304, 168 308 C 266 318, 356 242, 456 250" fill="none" stroke="black" stroke-width="20" stroke-linecap="round" />
+                  <path d="M 60 374 C 156 368, 224 318, 286 276" fill="none" stroke="black" stroke-width="20" stroke-linecap="round" />
+                </mask>
+              </defs>
+              <circle cx="256" cy="256" r="184" mask="url(#specMono)" />
+            </svg>
+          </div>
+          <p class="sota-body-strong" style="margin-top:17px;">Global Nav Knock-Out (#ffffff)</p>
+          <p class="sota-caption" style="margin-top:4px;color:var(--sota-color-body-muted);">
+            Used inside the 44px #000000 global navigation bar
+          </p>
+        </div>
+      </div>
+
+      <div class="swatch-grid">
+        <div class="sota-utility-card">
+          <div class="swatch-chip" style="background:#0066cc;"></div>
+          <p class="sota-caption-strong">Action Blue</p>
+          <p class="sota-fine-print" style="color:var(--sota-color-ink-muted-48);margin-top:4px;">#0066cc · --sota-color-primary</p>
+        </div>
+        <div class="sota-utility-card">
+          <div class="swatch-chip" style="background:#2997ff;"></div>
+          <p class="sota-caption-strong">Sky Link (Dark Only)</p>
+          <p class="sota-fine-print" style="color:var(--sota-color-ink-muted-48);margin-top:4px;">#2997ff · --sota-color-primary-on-dark</p>
+        </div>
+        <div class="sota-utility-card">
+          <div class="swatch-chip" style="background:#1d1d1f;"></div>
+          <p class="sota-caption-strong">Near-Black Ink</p>
+          <p class="sota-fine-print" style="color:var(--sota-color-ink-muted-48);margin-top:4px;">#1d1d1f · --sota-color-ink</p>
+        </div>
+        <div class="sota-utility-card">
+          <div class="swatch-chip" style="background:#ffffff;"></div>
+          <p class="sota-caption-strong">Pure White Canvas</p>
+          <p class="sota-fine-print" style="color:var(--sota-color-ink-muted-48);margin-top:4px;">#ffffff · --sota-color-canvas</p>
+        </div>
+        <div class="sota-utility-card">
+          <div class="swatch-chip" style="background:#f5f5f7;"></div>
+          <p class="sota-caption-strong">Parchment Surface</p>
+          <p class="sota-fine-print" style="color:var(--sota-color-ink-muted-48);margin-top:4px;">#f5f5f7 · --sota-color-canvas-parchment</p>
+        </div>
+        <div class="sota-utility-card">
+          <div class="swatch-chip" style="background:#272729;"></div>
+          <p class="sota-caption-strong">Dark Tile 1</p>
+          <p class="sota-fine-print" style="color:var(--sota-color-ink-muted-48);margin-top:4px;">#272729 · --sota-color-surface-tile-1</p>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 8. Typography & Interactive Controls Spec -->
+  <section id="typography" class="sota-tile-light">
+    <div class="sota-container-editorial">
+      <p class="sota-caption-strong" style="color:var(--sota-color-ink-muted-48);margin-bottom:8px;">02 · TYPOGRAPHY &amp; CONTROLS</p>
+      <h2 class="sota-display-lg">SF Pro Scale &amp; Button Grammar</h2>
+      <p class="sota-body" style="margin-top:12px;margin-bottom:32px;color:var(--sota-color-ink-muted-80);">
+        Weight ladder strictly 300 / 400 / 600 / 700 (500 is never used). Body runs at 17px / 1.47 leading.
+      </p>
+
+      <table class="type-table">
+        <thead>
+          <tr>
+            <th>Token</th>
+            <th>Spec (Size / Weight / LH / Track)</th>
+            <th>Live Specimen</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td><span class="token-pill">hero-display</span></td>
+            <td class="sota-fine-print">56px / 600 / 1.07 / -0.28px</td>
+            <td><span class="sota-hero-display">Sight in motion.</span></td>
+          </tr>
+          <tr>
+            <td><span class="token-pill">display-lg</span></td>
+            <td class="sota-fine-print">40px / 600 / 1.10 / 0px</td>
+            <td><span class="sota-display-lg">Built for every city.</span></td>
+          </tr>
+          <tr>
+            <td><span class="token-pill">display-md</span></td>
+            <td class="sota-fine-print">34px / 600 / 1.24 / -0.374px</td>
+            <td><span class="sota-display-md">Context-Gated Skills</span></td>
+          </tr>
+          <tr>
+            <td><span class="token-pill">lead</span></td>
+            <td class="sota-fine-print">28px / 400 / 1.14 / +0.196px</td>
+            <td><span class="sota-lead">Hands-free guidance on open smart glasses.</span></td>
+          </tr>
+          <tr>
+            <td><span class="token-pill">lead-airy</span></td>
+            <td class="sota-fine-print">24px / 300 / 1.50 / 0px</td>
+            <td><span class="sota-lead-airy">Quiet technology that speaks only when verified.</span></td>
+          </tr>
+          <tr>
+            <td><span class="token-pill">tagline</span></td>
+            <td class="sota-fine-print">21px / 600 / 1.19 / +0.231px</td>
+            <td><span class="sota-tagline">Orientation &amp; Mobility</span></td>
+          </tr>
+          <tr>
+            <td><span class="token-pill">body</span></td>
+            <td class="sota-fine-print">17px / 400 / 1.47 / -0.374px</td>
+            <td><span class="sota-body">Default editorial paragraph set at 17px for comfortable reading pace rather than hurried scanning.</span></td>
+          </tr>
+          <tr>
+            <td><span class="token-pill">caption</span></td>
+            <td class="sota-fine-print">14px / 400 / 1.43 / -0.224px</td>
+            <td><span class="sota-caption">Secondary caption, metadata, and compact chip labels.</span></td>
+          </tr>
+          <tr>
+            <td><span class="token-pill">fine-print</span></td>
+            <td class="sota-fine-print">12px / 400 / 1.33 / -0.12px</td>
+            <td><span class="sota-fine-print">Safety notice: SOTA complements—never replaces—a white cane or guide dog.</span></td>
+          </tr>
+        </tbody>
+      </table>
+
+      <div style="margin-top:48px;">
+        <p class="sota-tagline" style="margin-bottom:17px;">Interactive Controls (Press to feel scale(0.95) response)</p>
+        <div style="display:flex;flex-wrap:wrap;align-items:center;gap:16px;">
+          <button type="button" class="sota-btn-primary">Primary Pill (#0066cc)</button>
+          <button type="button" class="sota-btn-secondary-pill">Secondary Ghost Pill</button>
+          <button type="button" class="sota-btn-store-hero">Hero CTA (18px / 300)</button>
+          <button type="button" class="sota-btn-dark-utility">Dark Utility (8px)</button>
+          <button type="button" class="sota-btn-pearl-capsule">Pearl Capsule (11px)</button>
+          <span class="sota-option-chip is-selected">Locale: Global (Selected)</span>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 9. Apple Parchment Footer (17px / 2.41 Relaxed Dense Links + 12px Fine Print) -->
+  <footer class="sota-footer">
+    <div class="sota-container-editorial">
+      <div class="footer-cols">
+        <div>
+          <p class="sota-caption-strong">Project</p>
+          <ul class="sota-dense-link">
+            <li><a href="#overview">Overview</a></li>
+            <li><a href="#architecture">2-Layer Architecture</a></li>
+            <li><a href="#daily-life">Daily Scenarios</a></li>
+          </ul>
+        </div>
+        <div>
+          <p class="sota-caption-strong">Design System</p>
+          <ul class="sota-dense-link">
+            <li><a href="#brand-tokens">Cobalt Morning Logo</a></li>
+            <li><a href="#brand-tokens">Surface Tokens</a></li>
+            <li><a href="#typography">SF Pro Type Scale</a></li>
+          </ul>
+        </div>
+        <div>
+          <p class="sota-caption-strong">Contributors</p>
+          <ul class="sota-dense-link">
+            <li><a href="https://github.com/iceberg-1234/SOTA" target="_blank" rel="noreferrer">Country Locale Packs</a></li>
+            <li><a href="https://github.com/iceberg-1234/SOTA" target="_blank" rel="noreferrer">Micro-Skill Playbooks</a></li>
+            <li><a href="https://github.com/iceberg-1234/SOTA" target="_blank" rel="noreferrer">Hardware Adapters</a></li>
+          </ul>
+        </div>
+        <div>
+          <p class="sota-caption-strong">Open Source</p>
+          <ul class="sota-dense-link">
+            <li><a href="https://github.com/iceberg-1234/SOTA" target="_blank" rel="noreferrer">GitHub Repository</a></li>
+            <li><a href="https://github.com/iceberg-1234/SOTA/blob/main/LICENSE" target="_blank" rel="noreferrer">Apache-2.0 License</a></li>
+          </ul>
+        </div>
+      </div>
+      <p class="sota-fine-print" style="color:var(--sota-color-ink-muted-48);">
+        SOTA is an open-source assistive AI project licensed under Apache License 2.0. Always use alongside primary mobility aids such as a white cane or guide dog.
+      </p>
+    </div>
+  </footer>
+
+</body>
+</html>
