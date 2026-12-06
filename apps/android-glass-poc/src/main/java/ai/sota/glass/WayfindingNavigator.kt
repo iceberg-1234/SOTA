@@ -1071,8 +1071,21 @@ object WayfindingNavigator {
         val route = activeRoute ?: return "먼저 목적지를 검색해 주세요."
         route.isConfirmedByUser = true
         NativeSotaAiClient.startOrClearMission("${route.destination.shortAddressKo} (${route.macroPlanOverviewKo})")
-        val firstInstr = route.turnSteps.first().instructionKo.replace(Regex("\\([^)]*\\)"), "").trim()
-        return "좋아요, ${route.destination.name} 안내를 지금부터 시작할게요! 교통카드는 챙기셨죠? 우선 첫 번째 구간으로 $firstInstr 해 볼까요?"
+        val firstStep = route.turnSteps.first()
+        val firstInstr = firstStep.instructionKo.replace(Regex("\\([^)]*\\)"), "").trim()
+        val alignKo = if (hasCompassFix) {
+            val brg = bearingDegrees(currentLat, currentLng, firstStep.targetLat, firstStep.targetLng)
+            val diff = ((brg - currentCompassHeadingDeg.roundToInt() + 540) % 360) - 180
+            when {
+                abs(diff) <= 30 -> "지금 보시는 방향으로 그대로 출발하세요."
+                abs(diff) >= 135 -> "제자리에서 뒤로 돌아선 뒤 출발하세요."
+                diff > 0 -> "오른쪽으로 살짝 몸을 돌려 출발하세요."
+                else -> "왼쪽으로 살짝 몸을 돌려 출발하세요."
+            }
+        } else {
+            "카메라를 정면 보행로 쪽으로 비추며 이동하세요."
+        }
+        return "${route.destination.name} 실시간 안내를 시작합니다. 첫 구간은 $firstInstr 이에요. $alignKo"
     }
 
     private fun resolveStationLatLng(route: ActivePedestrianRoute, stnName: String): Pair<Double, Double>? {
@@ -1192,6 +1205,14 @@ object WayfindingNavigator {
         val currentStep = route.turnSteps[route.currentStepIndex]
         val nextStep = route.turnSteps.getOrNull(route.currentStepIndex + 1)
         val distToDest = haversineMeters(uLat, uLng, route.destination.lat, route.destination.lng)
+        val stepDistM = haversineMeters(uLat, uLng, currentStep.targetLat, currentStep.targetLng)
+        val stepWalkCnt = max(1, (stepDistM / STEP_LENGTH_M).roundToInt())
+        val targetBrg = bearingDegrees(uLat, uLng, currentStep.targetLat, currentStep.targetLng)
+        val headingNote = if (hasCompassFix) {
+            " | 나침반 진행방향: ${coachHeadingAlignmentKo(currentCompassHeadingDeg, targetBrg)}"
+        } else {
+            ""
+        }
 
         // Dynamic Boarding Station/Stop Approach (works for ANY subway station or bus stop in Korea via TMAP live coordinates!)
         val originStnName = route.firstBoardingPoint?.name ?: route.subwayRouteStations.firstOrNull()
@@ -1202,17 +1223,16 @@ object WayfindingNavigator {
             if (distToBoardStn <= 75) {
                 "🚨 [탑승 지점 진입 구간 — ${originStnName} 반경 ${distToBoardStn}m 도착!]: 이제 지상 보도를 계속 직진하지 말고 카메라에서 ${originStnName} 출입구 표지판 기둥, 내려가는 계단, 엘리베이터, 또는 정류장 표지판을 찾아 진입하도록 안내하세요!"
             } else {
-                "🚶 [탑승 지점 접근 도보 구간]: ${originStnName} 입구까지 약 ${distToBoardStn}m (도보 약 ${walkMinsLeft}분) 남음 — '네 걸음/다섯 걸음 더 걸어가볼까요?' 금지! 남은 거리(${distToBoardStn}m)를 말해주고 차도(가로수/연석) 반대쪽 안전한 건물·울타리 쪽 보도로 안내하세요."
+                "🚶 [탑승 지점 접근 도보 구간]: ${originStnName} 입구까지 약 ${distToBoardStn}m (도보 약 ${walkMinsLeft}분, 다음 포인트까지 ${stepDistM}m·약 ${stepWalkCnt}걸음 후 ${currentStep.turnDirectionKo}) — 남은 거리를 구체적으로 말해주고 차도 반대쪽 안전한 건물·벽면 보행선으로 안내하세요."
             }
         } else {
-            val stepDistM = haversineMeters(uLat, uLng, currentStep.targetLat, currentStep.targetLng)
-            "🚶 [현재 도보 구간 남은 거리]: 다음 지점까지 약 ${stepDistM}m (최종 목적지까지 ${distToDest}m)"
+            "🚶 [현재 도보 구간]: 다음 ${currentStep.turnDirectionKo} 지점까지 약 ${stepDistM}m (약 ${stepWalkCnt}걸음, 최종 목적지 ${route.destination.name}까지 ${distToDest}m)"
         }
 
         val subwayProgress = computeLiveSubwayProgressForPrompt()
         val subwayNote = if (subwayProgress.isNotBlank()) " | 지하철 상태: $subwayProgress" else ""
         val transitNote = if (route.transitSummaryKo.isNotBlank()) " | 전체 계획: ${route.transitSummaryKo}" else " | 전체 계획: ${route.macroMilestones.joinToString(" -> ")}"
         val nextStepText = if (nextStep != null) " | 다음 구간: ${nextStep.instructionKo}" else ""
-        return "$walkStageContext | 현재 구간(${route.currentStepIndex + 1}/${route.turnSteps.size}): ${currentStep.instructionKo}$nextStepText$transitNote$subwayNote"
+        return "$walkStageContext$headingNote | 현재 구간(${route.currentStepIndex + 1}/${route.turnSteps.size}): ${currentStep.instructionKo}$nextStepText$transitNote$subwayNote"
     }
 }

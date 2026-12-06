@@ -1,5 +1,11 @@
 # SOTA Project Guide (AGENTS.md)
 
+## North Star & Blind-First Engineering Mandate
+- **Mission**: Independence and a lifelong hands-free smart-glass companion for **blind and low-vision users** (`docs/BLIND_DOMAIN_KNOWLEDGE.md`).
+- Before designing or modifying any prompt, UX flow, or Micro-Skill, consult **`docs/BLIND_DOMAIN_KNOWLEDGE.md`**:
+  - Honor **Guide-Dog & O&M Safety Principles**: Intelligent Disobedience (`P0` hazards preempt user commands; never dodge toward roadways), elevation/curb halts, overhead clearance, and complementary synergy with canes/guide dogs.
+  - Enforce **Harness-Like Spoken Brevity (`<= 12–15 plain words`)**: never output sighted vague captions (*"책상 위에 보입니다"*) and never chain confusing background clutter (*"화분 뒤 모서리를..."*); guide strictly relative to the user's body/hand and keep target goals separated from spatial neighbor landmarks in session memory.
+
 ## Commands
 - Run all unit & integration tests (Node 22 native TypeScript):
   `npm test`

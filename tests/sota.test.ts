@@ -30,10 +30,15 @@ import {
 } from "../packages/core/agent-harness.ts";
 import {
   evaluateVisualInspectionPolicy,
+  extractDeterministicNavCommand,
+  extractDeterministicWatchTarget,
+  formatBlindGraspGuidanceKo,
   GeminiLiveCompanionSession,
   PersistentEntityMemoryStore,
+  shouldEmitEventDrivenNavGuidance,
   StatefulActionGuideFsm,
 } from "../packages/core/live-companion-harness.ts";
+import { runAoepEvaluationSuite } from "../apps/scenario-simulator/aoep-eval.ts";
 import { createKoreanSkillPlugins } from "../packages/locale-ko-kr/skills.ts";
 import { findSubwayTransferRule } from "../packages/locale-ko-kr/subway-transfer-db.ts";
 import fs from "node:fs";
@@ -633,6 +638,13 @@ test("Companion Web Server HTTP API endpoints respond accurately", async () => {
     const html = await htmlRes.text();
     assert.match(html, /Live AI: OFF|AI 답변: OFF/);
 
+    const dsHtmlRes = await fetch(`${baseUrl}/datasets`);
+    assert.equal(dsHtmlRes.status, 200);
+    const dsItemsRes = await fetch(`${baseUrl}/api/datasets/items?limit=25`);
+    assert.equal(dsItemsRes.status, 200);
+    const dsItemsJson = (await dsItemsRes.json()) as any;
+    assert.ok(Array.isArray(dsItemsJson.items) && dsItemsJson.items.length > 0);
+
     const syncRes = await fetch(`${baseUrl}/api/feedback/sync`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -719,6 +731,93 @@ test("4-Layer Model-Agnostic Live Companion Harness & Gemini Live WebSocket sess
   } finally {
     if (fs.existsSync(tmpMemPath)) fs.unlinkSync(tmpMemPath);
   }
+});
+
+test("AOEP-v0 Always-On Agent Governance & Lifecycle invariants pass 8/8", async () => {
+  const report = await runAoepEvaluationSuite();
+  assert.equal(report.passed, 8);
+  assert.equal(report.total, 8);
+});
+
+test("SOT-201 deterministic wayfinding command parser handles subway/walk/stop/confirm without hijacking indoor search", () => {
+  assert.deepEqual(extractDeterministicNavCommand("구의역 지하철로 안내해줘"), {
+    kind: "START_PLACE_NAV",
+    placeQuery: "구의역",
+    transportMode: "SUBWAY",
+  });
+  assert.deepEqual(
+    extractDeterministicNavCommand("고양이 갖고 싶어.구의역 안내해 줘."),
+    {
+      kind: "START_PLACE_NAV",
+      placeQuery: "구의역",
+      transportMode: "SUBWAY",
+    },
+  );
+  assert.deepEqual(extractDeterministicNavCommand("이마트 걸어서 가자"), {
+    kind: "START_PLACE_NAV",
+    placeQuery: "이마트",
+    transportMode: "WALK",
+  });
+  assert.deepEqual(extractDeterministicNavCommand("길안내 그만"), {
+    kind: "STOP_NAV",
+  });
+  assert.deepEqual(extractDeterministicNavCommand("응 출발하자", true), {
+    kind: "CONFIRM_START",
+  });
+  assert.equal(extractDeterministicNavCommand("쌈장 찾으러 가자"), null);
+  assert.equal(extractDeterministicNavCommand("이거 마셔도 돼?"), null);
+});
+
+test("SOT-203 anti-repetition physical movement gate and blind-specialized speech sanitizer block sighted filler & idle loops", () => {
+  assert.equal(
+    shouldEmitEventDrivenNavGuidance({
+      matchState: "NAV_GUIDANCE",
+      candidateText: "보행로를 따라 59미터 이동하세요.",
+      lastSpokenText: "보행로를 따라 59미터 직진하세요.",
+      movedMetersSinceLastNav: 0,
+      elapsedSinceLastSpokenMs: 60_000,
+    }),
+    false,
+  );
+  assert.equal(
+    shouldEmitEventDrivenNavGuidance({
+      matchState: "HAZARD_IMMEDIATE",
+      candidateText: "세 걸음 앞 킥보드가 있어요. 오른쪽 벽 쪽으로 피하세요.",
+      lastSpokenText: "전방 세 걸음 킥보드, 오른쪽 벽으로 피하세요.",
+      movedMetersSinceLastNav: 0,
+      elapsedSinceLastSpokenMs: 5_000,
+    }),
+    false,
+  );
+  const sanitized = toNaturalSpokenKorean(
+    "사진 속 사물은 생리대이며, 식별 가능한 글자나 숫자는 없습니다.",
+  );
+  assert.doesNotMatch(sanitized, /사진 속|식별 가능한 글자나 숫자는 없습니다/);
+});
+
+test("SOT-210 batchim-aware Korean watch target extractor preserves vowel-ending and -이 nouns ('게토레이', '손잡이', '지팡이')", () => {
+  assert.equal(extractDeterministicWatchTarget("게토레이 찾아 줘"), "게토레이");
+  assert.equal(extractDeterministicWatchTarget("게토레이를 찾아 줘"), "게토레이");
+  assert.equal(extractDeterministicWatchTarget("게토레이 발견하면 알려 줘"), "게토레이");
+  assert.equal(extractDeterministicWatchTarget("게토레이가 보이면 알려 줘"), "게토레이");
+  assert.equal(extractDeterministicWatchTarget("갤럭시 버즈 찾아 줘."), "갤럭시 버즈");
+  assert.equal(extractDeterministicWatchTarget("충전기 찾으면 알려 줘."), "충전기");
+  assert.equal(extractDeterministicWatchTarget("손잡이 찾아 줘"), "손잡이");
+  assert.equal(extractDeterministicWatchTarget("지팡이 어딨어?"), "지팡이");
+  assert.equal(extractDeterministicWatchTarget("리모컨을 찾아 줘"), "리모컨");
+  assert.equal(extractDeterministicWatchTarget("리모컨이 보이면 알려 줘"), "리모컨");
+  assert.equal(extractDeterministicWatchTarget("나 쌈장 찾아 줘"), "쌈장");
+
+  const stackedSsamjang = formatBlindGraspGuidanceKo({
+    itemLabelKo: "쌈장",
+    bodyDirectionKo: "정면",
+    reachDistanceCm: 40,
+    handVisible: true,
+    handAdjustKo: "지금 오른손이 닿아 있는 앞쪽 녹색 뚜껑 통 바로 뒤로 한 뼘 더 넣으세요.",
+    stackedUnderOtherItem: true,
+  });
+  assert.doesNotMatch(stackedSsamjang, /녹색/);
+  assert.match(stackedSsamjang, /위에 얹힌 물건을 먼저 옆으로 들어 올린 뒤/);
 });
 
 test("SOTA Apple Design System enforces Cobalt Morning brand assets and Apple typography/color invariants", async () => {

@@ -10,8 +10,12 @@ build/
 .env.*
 !.env.example
 .devin/*.local.json
+AGENTS.local.md
 .devin/mcp_config.json
+.devin/knowledge/
+.devin/hooks/
 .devin/skills/feedback-triage/
+.devin/skills/sota-workflow/
 packages/core/linear-backlog.ts
 apps/android-glass-poc/triage-feedback.ts
 feedback-logs/

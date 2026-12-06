@@ -24,9 +24,19 @@ import { StatefulSkillHarness } from "../../packages/core/agent-harness.ts";
 import { InferenceFeedbackStore } from "../../packages/core/feedback-store.ts";
 import { VisualPedestrianNavigator } from "../../packages/locale-ko-kr/pedestrian-nav.ts";
 import { runFullDaySimulation } from "../scenario-simulator/run-day.ts";
+import {
+  buildBatchItems,
+  diagnoseFailures,
+  fetchOrCacheImage,
+  type BatchItemResult,
+} from "../scenario-simulator/dataset-benchmark.ts";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PUBLIC_DIR = path.join(__dirname, "public");
+const BENCHMARK_REPORTS_DIR = path.resolve("benchmarks/reports");
+const BENCHMARK_CACHE_DIR = path.resolve("benchmarks/datasets/cache");
+const HUMAN_REVIEWS_PATH = path.join(BENCHMARK_REPORTS_DIR, "human-qa-reviews.json");
+const INTERACTIVE_EVALS_PATH = path.join(BENCHMARK_REPORTS_DIR, "live_interactive_evals.jsonl");
 
 export function createCompanionServer(feedbackStorePath?: string) {
   const visionAgent = new GeminiVisionAgent();
@@ -348,6 +358,201 @@ export function createCompanionServer(feedbackStorePath?: string) {
         const records = Array.isArray(body.records) ? body.records : [];
         const resStats = feedbackStore.mergeDeviceRecords(records);
         return sendJson(res, 200, { ok: true, ...resStats });
+      }
+
+      if (req.method === "GET" && url.pathname === "/api/datasets/image") {
+        const key = String(url.searchParams.get("key") ?? "").replace(/[^A-Za-z0-9_.-]/g, "");
+        const jpgPath = path.join(BENCHMARK_CACHE_DIR, `${key}.jpg`);
+        const pngPath = path.join(BENCHMARK_CACHE_DIR, `${key}.png`);
+        const targetPath = fs.existsSync(jpgPath) ? jpgPath : fs.existsSync(pngPath) ? pngPath : null;
+        if (!targetPath) {
+          res.writeHead(404);
+          res.end("Not cached");
+          return;
+        }
+        res.writeHead(200, {
+          "Content-Type": targetPath.endsWith(".png") ? "image/png" : "image/jpeg",
+          "Cache-Control": "public, max-age=86400",
+        });
+        res.end(fs.readFileSync(targetPath));
+        return;
+      }
+
+      if (req.method === "GET" && url.pathname === "/api/datasets/items") {
+        const limit = Math.min(300, Math.max(20, Number(url.searchParams.get("limit") ?? 180)));
+        const pool = await buildBatchItems(1200, 0);
+        const evalMap = new Map<string, BatchItemResult>();
+
+        if (fs.existsSync(BENCHMARK_REPORTS_DIR)) {
+          const files = fs
+            .readdirSync(BENCHMARK_REPORTS_DIR)
+            .filter((f) => f.endsWith(".jsonl"))
+            .sort();
+          for (const f of files) {
+            const lines = fs
+              .readFileSync(path.join(BENCHMARK_REPORTS_DIR, f), "utf8")
+              .split("\n")
+              .filter(Boolean);
+            for (const line of lines) {
+              try {
+                const parsed = JSON.parse(line) as BatchItemResult;
+                const prev = evalMap.get(parsed.id);
+                // Prefer online evaluated results over older offline timeouts; live_interactive_evals sorts after batch_*
+                if (
+                  !prev ||
+                  !parsed.failures.includes("OFFLINE_OR_TIMEOUT") ||
+                  f === "live_interactive_evals.jsonl"
+                ) {
+                  evalMap.set(parsed.id, parsed);
+                }
+              } catch {}
+            }
+          }
+        }
+
+        let humanReviews: Record<string, { vote: string; note: string; updatedAt: string }> = {};
+        if (fs.existsSync(HUMAN_REVIEWS_PATH)) {
+          try {
+            humanReviews = JSON.parse(fs.readFileSync(HUMAN_REVIEWS_PATH, "utf8"));
+          } catch {}
+        }
+
+        const joined = pool.map((item) => {
+          const ev = evalMap.get(item.id);
+          const hasLocalImage = Boolean(
+            item.cacheKey &&
+              (fs.existsSync(path.join(BENCHMARK_CACHE_DIR, `${item.cacheKey}.jpg`)) ||
+                fs.existsSync(path.join(BENCHMARK_CACHE_DIR, `${item.cacheKey}.png`))),
+          );
+          const isOnlineEval = Boolean(ev && !ev.failures.includes("OFFLINE_OR_TIMEOUT"));
+          // Unique majority ground-truth answers (top 5 distinct)
+          const gtCounts = new Map<string, number>();
+          for (const ans of item.groundTruthAnswers ?? []) {
+            const k = ans.trim().toLowerCase();
+            if (k) gtCounts.set(k, (gtCounts.get(k) ?? 0) + 1);
+          }
+          const topGroundTruth = Array.from(gtCounts.entries())
+            .sort((a, b) => b[1] - a[1])
+            .slice(0, 4)
+            .map(([ans, cnt]) => `${ans} (${cnt})`);
+
+          return {
+            id: item.id,
+            dataset: item.dataset,
+            description: item.description,
+            userQuery: item.userQuery,
+            localImageUrl: hasLocalImage ? `/api/datasets/image?key=${encodeURIComponent(item.cacheKey!)}` : null,
+            remoteImageUrl: item.imageUrl ?? null,
+            expectedModes: item.expectedModes,
+            expectUnanswerable: Boolean(item.expectUnanswerable),
+            topGroundTruth,
+            evaluated: isOnlineEval,
+            result: isOnlineEval ? ev : null,
+            humanReview: humanReviews[item.id] ?? null,
+          };
+        });
+
+        // Sort: Online-evaluated items first (VizWiz photos & WalkVLM interleaved), then cached-photo unevaluated items!
+        joined.sort((a, b) => {
+          if (a.evaluated !== b.evaluated) return a.evaluated ? -1 : 1;
+          if (Boolean(a.localImageUrl) !== Boolean(b.localImageUrl)) return a.localImageUrl ? -1 : 1;
+          return a.id.localeCompare(b.id);
+        });
+
+        const onlineItems = joined.filter((x) => x.evaluated);
+        const passItems = onlineItems.filter((x) => (x.result?.failures.length ?? 0) === 0);
+        return sendJson(res, 200, {
+          stats: {
+            totalPool: pool.length,
+            onlineEvaluatedCount: onlineItems.length,
+            cleanPassCount: passItems.length,
+            cleanPassPct: onlineItems.length
+              ? Number(((passItems.length / onlineItems.length) * 100).toFixed(1))
+              : 0,
+            vizwizOnlineCount: onlineItems.filter((x) => x.dataset === "VIZWIZ_BLIND_VQA").length,
+            walkvlmOnlineCount: onlineItems.filter((x) => x.dataset === "WALKVLM_HAZARD").length,
+          },
+          items: joined.slice(0, limit),
+        });
+      }
+
+      if (req.method === "POST" && url.pathname === "/api/datasets/run") {
+        const body = await readJsonBody(req);
+        const targetId = body.id ? String(body.id) : null;
+        const count = Math.min(8, Math.max(1, Number(body.count ?? 1)));
+        const pool = await buildBatchItems(1200, 0);
+        const targets = targetId
+          ? pool.filter((x) => x.id === targetId)
+          : Array.isArray(body.ids)
+            ? pool.filter((x) => body.ids.includes(x.id)).slice(0, count)
+            : pool.slice(0, count);
+
+        if (targets.length === 0) {
+          return sendJson(res, 404, { error: "Dataset item not found" });
+        }
+
+        fs.mkdirSync(BENCHMARK_REPORTS_DIR, { recursive: true });
+        const updated: BatchItemResult[] = [];
+        for (const item of targets) {
+          let b64 = item.imageBase64;
+          let mimeType: "image/jpeg" | "image/png" | "image/webp" = "image/jpeg";
+          if (!b64 && item.imageUrl) {
+            const cached = await fetchOrCacheImage(item.imageUrl, item.cacheKey ?? item.id);
+            if (cached) {
+              b64 = cached.base64;
+              mimeType = cached.mimeType;
+            }
+          }
+          const runHarness = new StatefulSkillHarness(createKoreanSkillPlugins(transitProvider));
+          const step = await runHarness.stepFrame(visionAgent, {
+            userQuery: item.userQuery,
+            imageBase64: b64,
+            imageMimeType: mimeType,
+          });
+          const failures = diagnoseFailures(item, step.ok, step.detectedMode, step.spokenKorean);
+          const rec: BatchItemResult = {
+            id: item.id,
+            dataset: item.dataset,
+            ok: step.ok,
+            detectedMode: step.detectedMode,
+            expectedModes: item.expectedModes,
+            expectUnanswerable: Boolean(item.expectUnanswerable),
+            latencyMs: step.latencyMs,
+            spokenOutput: step.spokenKorean,
+            failures,
+          };
+          fs.appendFileSync(INTERACTIVE_EVALS_PATH, JSON.stringify(rec) + "\n", "utf8");
+          updated.push(rec);
+        }
+        return sendJson(res, 200, { ok: true, updated });
+      }
+
+      if (req.method === "POST" && url.pathname === "/api/datasets/review") {
+        const body = await readJsonBody(req);
+        const id = String(body.id ?? "").trim();
+        if (!id) return sendJson(res, 400, { error: "Missing id" });
+        fs.mkdirSync(BENCHMARK_REPORTS_DIR, { recursive: true });
+        let map: Record<string, any> = {};
+        if (fs.existsSync(HUMAN_REVIEWS_PATH)) {
+          try {
+            map = JSON.parse(fs.readFileSync(HUMAN_REVIEWS_PATH, "utf8"));
+          } catch {}
+        }
+        map[id] = {
+          vote: String(body.vote ?? "PASS"),
+          note: String(body.note ?? ""),
+          updatedAt: new Date().toISOString(),
+        };
+        fs.writeFileSync(HUMAN_REVIEWS_PATH, JSON.stringify(map, null, 2), "utf8");
+        return sendJson(res, 200, { ok: true, review: map[id] });
+      }
+
+      if (req.method === "GET" && url.pathname === "/datasets") {
+        const htmlPath = path.join(PUBLIC_DIR, "datasets.html");
+        const html = fs.readFileSync(htmlPath, "utf8");
+        res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
+        res.end(html);
+        return;
       }
 
       if (req.method === "GET" && (url.pathname === "/" || url.pathname === "/index.html")) {

@@ -88,6 +88,12 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener, SensorEventListene
     private var isGlassWearableMode: Boolean = true
     private var isRecordingVoiceFeedback: Boolean = false
     private var latestEntryId: String? = null
+    private var sessionLatestEntryId: String? = null
+    @Volatile
+    private var ttsReady: Boolean = false
+    @Volatile
+    private var activeUtteranceId: String? = null
+    private var pendingInitSpeech: String? = null
     private var candidateSwipeCursor: Int = 0
     private var lastVolDownPressMs: Long = 0L
     private var activeCategoryId: String = "AUTO"
@@ -186,6 +192,16 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener, SensorEventListene
     private var inferenceEpoch: Int = 0
     private var lastSpokenText: String? = null
     private var lastPassiveSpokenAtMs: Long = 0L
+    private var prevMotionGrid: IntArray? = null
+    private var hasAutoStartedLiveOnce: Boolean = false
+    private var isWakeWordPassiveListen: Boolean = false
+    private var wakeFollowupUntilMs: Long = 0L
+
+    private val wakeWordRegex = Regex("^(?:헤이|해이|에이|hey|hi)?\\s*(?:소타야?|수타야?|쏘타야?|소다야?|sota)[,!?.\\s]*(.*)$", RegexOption.IGNORE_CASE)
+
+    private val wakeWordRearmRunnable = object : Runnable {
+        override fun run() {}
+    }
 
     private fun isRedundantPassiveSpeech(prev: String?, next: String): Boolean {
         if (prev.isNullOrBlank()) return false
@@ -201,6 +217,10 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener, SensorEventListene
         private const val REQ_PERMS = 1001
         private const val REQ_VOICE_FALLBACK = 1002
         private const val REALTIME_INTERVAL_MS = 2200L
+        private const val BLIND_HIGH_RES_SNAP_PROMPT =
+            "정안인용 사진 묘사('사진 속', '화면에 보이는', '글자는 없습니다') 없이 시각장애인 관점으로만 답해줘: " +
+                "손에 든 물건·문서면 정확한 품명·용도·소비기한·금액을(뒷면이면 반 바퀴 돌려달라고 코칭), " +
+                "실내 사물이면 내 몸 기준 방향과 손 뻗을 거리를, 보행 공간이면 평탄 걸음 수와 벽면·계단·문 손잡이 위치를 15단어 이내로 알려줘."
     }
 
     private val gpsListener = object : LocationListener {
@@ -211,26 +231,14 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener, SensorEventListene
             updateActiveNavBannerUi()
             val milestoneSpeech = WayfindingNavigator.pollDeterministicGpsMilestoneSpeech(this@MainActivity)
             if (!milestoneSpeech.isNullOrBlank()) {
-                updateGlassHudBanner("GPS_NAV", 12L, milestoneSpeech)
-                if (GeminiLiveSessionManager.isLiveActive()) {
-                    GeminiLiveSessionManager.speakProactiveAlertOverLiveSession(milestoneSpeech)
-                } else {
-                    speakNative(milestoneSpeech, autoListenAfter = false)
-                }
-            }
-            // Auto-activate Silent Station-Entrance Watch when approaching <= 70m of boarding station!
-            val activeRt = WayfindingNavigator.activeRoute
-            if (activeRt != null && activeRt.isConfirmedByUser && !activeRt.hasBoardedSubway &&
-                GeminiLiveSessionManager.isLiveActive() && GeminiLiveSessionManager.activeWatchTarget == null
-            ) {
-                val boardPt = activeRt.firstBoardingPoint
-                if (boardPt != null) {
-                    val dMeters = FloatArray(1)
-                    Location.distanceBetween(loc.latitude, loc.longitude, boardPt.lat, boardPt.lng, dMeters)
-                    if (dMeters[0] <= 70f) {
-                        GeminiLiveSessionManager.startSilentTargetWatch("${boardPt.name} 지하철 출입구 계단 또는 표지판", 90_000L)
-                    }
-                }
+                val frame = grabCameraFrameJpeg(640, 480, 70)
+                liveSessionCallbacks.onImmediatePrioritySpeech(
+                    modeBadge = "GPS_NAV",
+                    userText = "실시간 경로 추적",
+                    assistantText = milestoneSpeech,
+                    frameB64 = frame,
+                    earcon = EarconKind.SCANNING_TICK
+                )
             }
         }
         override fun onProviderEnabled(provider: String) {}
@@ -241,6 +249,8 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener, SensorEventListene
 
     private val liveSessionCallbacks = object : GeminiLiveSessionManager.LiveUiCallbacks {
         override fun captureStreamFrameJpegBase64(): String? = grabCameraFrameJpeg(640, 480, 70)
+        override fun captureStreamFrameWithMotionSignature(): Pair<String, Boolean>? = grabStreamFrameAndCheckMotion()
+        override fun captureWatchFrameJpegBase64(): String? = grabCameraFrameJpeg(1024, 768, 78)
         override fun captureHighResFrameJpegBase64(): String? = grabCameraFrameJpeg(1280, 960, 88)
 
         override fun onLiveStatusChanged(connected: Boolean, statusText: String) {
@@ -256,52 +266,82 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener, SensorEventListene
             updateActiveNavBannerUi()
         }
 
+        override fun onUserBargeInStopSpeech() {
+            stopUnifiedSpeech()
+        }
+
+        override fun onImmediatePrioritySpeech(
+            modeBadge: String,
+            userText: String,
+            assistantText: String,
+            frameB64: String?,
+            earcon: EarconKind
+        ) {
+            val natural = NativeSotaAiClient.cleanMovementRelativeDirection(assistantText)
+            if (natural.isBlank()) return
+            lastSpokenText = natural
+            SpatialEarconSynthesizer.play(earcon)
+            // SOT-208 Unified Single-Voice Architecture:
+            // When Gemini Live is connected, speak through the EXACT SAME calm female "Kore" AudioTrack (zero Android TTS conflicts or gender changes)!
+            if (GeminiLiveSessionManager.isLiveActive()) {
+                val urgent = modeBadge in setOf("HAZARD_ALERT", "WATCH_FOUND", "ROUTE_PROPOSED", "MISSION_STARTED", "NAV_STOPPED", "DESTINATION_SEARCH")
+                GeminiLiveSessionManager.speakProactiveAlertOverLiveSession(natural, urgentFlush = urgent)
+            } else {
+                speakUnifiedCalmFemale(natural, flush = true)
+            }
+            onLiveTranscriptTurn(modeBadge, userText, natural, 420L, frameB64, speakAloud = false)
+        }
+
         override fun onLiveTranscriptTurn(
             modeBadge: String,
             userText: String,
             assistantText: String,
             latencyMs: Long,
-            frameB64: String?
+            frameB64: String?,
+            speakAloud: Boolean
         ) {
-            lastSpokenText = assistantText
-            val display = if (userText.isNotBlank()) "[Live Mic: $userText] → $assistantText" else assistantText
+            val cleanAssistant = NativeSotaAiClient.cleanMovementRelativeDirection(assistantText)
+            if (cleanAssistant.isNotBlank() && !cleanAssistant.startsWith("(Live 음성")) {
+                lastSpokenText = cleanAssistant
+            }
+            // Live turns already streamed natively via Gemini Live "Kore" 24kHz AudioTrack! Only use fallback TTS when Live is disconnected.
+            if (speakAloud && !GeminiLiveSessionManager.isLiveActive() && cleanAssistant.isNotBlank()) {
+                speakUnifiedCalmFemale(cleanAssistant, flush = true)
+            }
+            val display = if (userText.isNotBlank()) "[Live Mic: $userText] → $cleanAssistant" else cleanAssistant
             updateGlassHudBanner(modeBadge, latencyMs, display)
-            glassTouchpadStatusTv.text = "🟢 Live Streaming (${latencyMs}ms · Speak anytime to interrupt)"
+            glassTouchpadStatusTv.text = "🟢 Live Ready (${latencyMs}ms · Speak anytime)"
+            val memState = GeminiLiveSessionManager.getSessionMemorySummaryKo()
             val liveReply = NativeSotaAiClient.AutoAiReply(
                 ok = true,
                 model = "gemini-3.8-live",
                 detectedModeTag = modeBadge,
                 detectedModeLabelKo = GeminiLiveSessionManager.currentFocusMode.badgeKo,
-                activeWindowSummary = "GEMINI_LIVE_STREAM_AND_TOOLS",
+                activeWindowSummary = memState,
                 earconKind = EarconKind.TARGET_FOUND,
                 spokenKorean = display,
                 latencyMs = latencyMs
             )
+            val saved = FeedbackLogStore.addEntry(this@MainActivity, liveReply, frameB64)
+            latestEntryId = saved.id
+            sessionLatestEntryId = saved.id
+            prependEntryCard(saved)
             syncExecutor.execute {
-                val saved = FeedbackLogStore.addEntry(this@MainActivity, liveReply, frameB64)
                 FeedbackLogStore.trySyncToServerAsync(this@MainActivity)
-                runOnUiThread { prependEntryCard(saved) }
             }
         }
     }
 
     private val realtimeLoopRunnable = object : Runnable {
         override fun run() {
-            if (!aiEnabled) return
-            val isSpeaking = tts?.isSpeaking == true
-            if (!isSpeaking && !isListeningMic && !requestInFlight) {
-                runSingleInferenceStep(userQuery = "")
-            }
-            if (aiEnabled) {
-                mainHandler.postDelayed(this, REALTIME_INTERVAL_MS)
-            }
+            // Legacy polling disabled when Live Mode architecture is used (SOT-203: prevents 2.2s infinite repetition!)
         }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         volumeControlStream = android.media.AudioManager.STREAM_MUSIC
-        tts = TextToSpeech(this, this)
+        tts = TextToSpeech(this, this, "com.google.android.tts")
         requestRuntimePermissionsIfNeeded()
         // Start clean without auto-resuming stale navigation routes from older test sessions!
         WayfindingNavigator.clearRoute(this)
@@ -347,12 +387,12 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener, SensorEventListene
                 setMargins(0, 0, 8, 0)
             }
             // LUM-71: Immediately interrupt TTS when user touches or starts typing in the input box!
-            setOnClickListener { tts?.stop() }
-            setOnFocusChangeListener { _, hasFocus -> if (hasFocus) tts?.stop() }
+            setOnClickListener { stopUnifiedSpeech() }
+            setOnFocusChangeListener { _, hasFocus -> if (hasFocus) stopUnifiedSpeech() }
             addTextChangedListener(object : TextWatcher {
                 override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
                 override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
-                    if ((s?.length ?: 0) > 0) tts?.stop()
+                    if ((s?.length ?: 0) > 0) stopUnifiedSpeech()
                 }
                 override fun afterTextChanged(s: Editable?) {}
             })
@@ -469,9 +509,11 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener, SensorEventListene
                 setMargins(3, 0, 3, 0)
             }
             setOnClickListener {
-                tts?.stop()
+                stopUnifiedSpeech()
+                GeminiLiveSessionManager.interruptPlaybackBargeIn()
                 stopInlineVoiceListening()
                 SpatialEarconSynthesizer.play(EarconKind.BARGE_IN_ACK)
+                glassTouchpadStatusTv.text = "✋ Speech stopped"
             }
         }
 
@@ -485,8 +527,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener, SensorEventListene
                 setMargins(6, 0, 0, 0)
             }
             setOnClickListener {
-                tts?.stop()
-                startInlineVoiceListening()
+                triggerUnifiedBargeInAndFocusListen()
             }
         }
 
@@ -494,7 +535,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener, SensorEventListene
         toggleAndMicRow.addView(stopSpeechBtn)
         toggleAndMicRow.addView(talkMicBtn)
 
-        // 5. Live 1st-Person Rear Camera Preview
+        // 5. Live 1st-Person Rear Camera Preview (Auto-starts Proactive Live Mode on launch!)
         cameraTextureView = TextureView(this).apply {
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
@@ -503,6 +544,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener, SensorEventListene
             surfaceTextureListener = object : TextureView.SurfaceTextureListener {
                 override fun onSurfaceTextureAvailable(surface: SurfaceTexture, width: Int, height: Int) {
                     openRearCamera()
+                    maybeAutoStartLiveCompanionOnLaunch()
                 }
                 override fun onSurfaceTextureSizeChanged(surface: SurfaceTexture, width: Int, height: Int) {}
                 override fun onSurfaceTextureDestroyed(surface: SurfaceTexture): Boolean {
@@ -663,6 +705,8 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener, SensorEventListene
             glassSimulatorPanel.visibility = View.GONE
             labControlsContainer.visibility = View.VISIBLE
             historyScrollView.visibility = View.VISIBLE
+            GeminiLiveSessionManager.flushInProgressTurnIfAny(liveSessionCallbacks)
+            renderHistoryList() // SOT-196/201: Flush active turn & refresh full Live + Watch + Snapshot QA history!
             topCameraCardRef.layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT
@@ -695,73 +739,34 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener, SensorEventListene
             ).apply { setMargins(0, 0, 0, 12) }
         }
         glassHudModeBadge = TextView(this).apply {
-            text = "👓 GLIMMER HUD · Ready (Touchpad + Hands-Free Voice)"
+            text = "👓 SOTA AUTO · Blind-First Companion (Voice + Touchpad)"
             setTextColor(Color.parseColor("#38BDF8"))
             textSize = 11.5f
             typeface = Typeface.DEFAULT_BOLD
         }
         glassHudSpeechTv = TextView(this).apply {
-            text = "Touch & Hold the Temple Touchpad below to ask a question, or Double-Tap to scan what is in front of you."
+            text = "Speak naturally anytime, Double-Tap for 1280px fine print, or Swipe Left/Right to toggle Live Mode ON/OFF."
             setTextColor(Color.WHITE)
             textSize = 15.5f
             typeface = Typeface.DEFAULT_BOLD
             setPadding(0, 8, 0, 0)
         }
-        // Focused 3+1 Companion Mode Bar (See & Read · Act & Guide · Memory · Auto)
-        val focusModeRow = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            layoutParams = LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT
-            ).apply { setMargins(0, 0, 0, 10) }
-        }
-        val focusButtons = mutableListOf<Pair<GeminiLiveSessionManager.FocusMode, Button>>()
-        fun refreshFocusModeButtons() {
-            for ((m, btn) in focusButtons) {
-                val active = GeminiLiveSessionManager.currentFocusMode == m
-                btn.setBackgroundColor(if (active) Color.parseColor("#38BDF8") else Color.parseColor("#1E293B"))
-                btn.setTextColor(if (active) Color.BLACK else Color.WHITE)
-            }
-        }
-        for (fMode in GeminiLiveSessionManager.FocusMode.entries) {
-            val b = Button(this).apply {
-                text = fMode.labelEn
-                textSize = 11f
-                typeface = Typeface.DEFAULT_BOLD
-                setPadding(6, 10, 6, 10)
-                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
-                    setMargins(3, 0, 3, 0)
-                }
-                setOnClickListener {
-                    GeminiLiveSessionManager.setFocusMode(this@MainActivity, fMode, if (aiEnabled) liveSessionCallbacks else null)
-                    refreshFocusModeButtons()
-                    glassHudModeBadge.text = "⚡ MODE · ${fMode.labelEn} (${fMode.badgeKo})"
-                }
-            }
-            focusButtons.add(fMode to b)
-            focusModeRow.addView(b)
-        }
-        refreshFocusModeButtons()
-
+        GeminiLiveSessionManager.setFocusMode(this, GeminiLiveSessionManager.FocusMode.LIVE_AUTO, null)
         hudCard.addView(glassHudModeBadge)
         hudCard.addView(glassHudSpeechTv)
-        panel.addView(focusModeRow)
 
         // 2. Giant Eyes-Free Temple Touchpad Surface (Google Android XR AI Glasses Gesture Spec)
         val gestureDetector = GestureDetector(this, object : GestureDetector.SimpleOnGestureListener() {
             override fun onDown(e: MotionEvent): Boolean = true
 
             override fun onSingleTapConfirmed(e: MotionEvent): Boolean {
-                val isSpeaking = tts?.isSpeaking == true
+                val isSpeakingNow = (tts?.isSpeaking == true) || GeminiLiveSessionManager.isCurrentlySpeaking()
                 val activeRt = WayfindingNavigator.activeRoute
-                if (GeminiLiveSessionManager.isLiveActive()) {
-                    GeminiLiveSessionManager.interruptPlaybackBargeIn()
-                    SpatialEarconSynthesizer.play(EarconKind.BARGE_IN_ACK)
-                    glassTouchpadStatusTv.text = "✋ [Tap] Live audio muted (Barge-in ready)"
-                    return true
-                }
-                if (isSpeaking) {
-                    tts?.stop()
+                if (isSpeakingNow) {
+                    stopUnifiedSpeech()
+                    if (GeminiLiveSessionManager.isLiveActive()) {
+                        GeminiLiveSessionManager.interruptPlaybackBargeIn(blockStaleServerAudio = true)
+                    }
                     SpatialEarconSynthesizer.play(EarconKind.BARGE_IN_ACK)
                     glassTouchpadStatusTv.text = "✋ [Tap] Speech muted"
                 } else if (activeRt != null && !activeRt.isConfirmedByUser) {
@@ -769,33 +774,28 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener, SensorEventListene
                     startConfirmedMissionExecution()
                 } else if (!lastSpokenText.isNullOrBlank()) {
                     glassTouchpadStatusTv.text = "🔁 [Tap] Repeating last guidance"
-                    speakNative(lastSpokenText!!, autoListenAfter = false)
+                    if (GeminiLiveSessionManager.isLiveActive()) {
+                        GeminiLiveSessionManager.speakProactiveAlertOverLiveSession(lastSpokenText!!, urgentFlush = true)
+                    } else {
+                        speakUnifiedCalmFemale(lastSpokenText!!, flush = true)
+                    }
                 } else {
-                    glassTouchpadStatusTv.text = "📸 [Tap] Scanning current frame..."
-                    runSingleInferenceStep()
+                    glassTouchpadStatusTv.text = "📸 [Tap] Blind-centric 1280px check..."
+                    triggerGuaranteedHighResSnap(BLIND_HIGH_RES_SNAP_PROMPT)
                 }
                 return true
             }
 
             override fun onDoubleTap(e: MotionEvent): Boolean {
-                tts?.stop()
-                if (GeminiLiveSessionManager.isLiveActive()) {
-                    glassTouchpadStatusTv.text = "📸 [Double-Tap] Sending 1280px High-Res Snap to Gemini Live..."
-                    GeminiLiveSessionManager.sendUserPromptAndHighResSnap(
-                        "지금 정면 고해상도 화면에서 핵심 사물과 글자, 숫자를 정확히 확인해 알려줘.",
-                        liveSessionCallbacks
-                    )
-                } else {
-                    glassTouchpadStatusTv.text = "📸 [Double-Tap] Analyzing camera frame..."
-                    runSingleInferenceStep()
-                }
+                stopUnifiedSpeech()
+                SpatialEarconSynthesizer.play(EarconKind.SCANNING_TICK)
+                glassTouchpadStatusTv.text = "📸 [Double-Tap] 1280px Blind-Specialized Check..."
+                triggerGuaranteedHighResSnap(BLIND_HIGH_RES_SNAP_PROMPT)
                 return true
             }
 
             override fun onLongPress(e: MotionEvent) {
-                isRecordingVoiceFeedback = false
-                glassTouchpadStatusTv.text = "🎙️ [Touch & Hold] Listening — Speak now..."
-                startInlineVoiceListening()
+                triggerUnifiedBargeInAndFocusListen()
             }
 
             override fun onFling(
@@ -804,22 +804,22 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener, SensorEventListene
                 velocityX: Float,
                 velocityY: Float
             ): Boolean {
-                val dx = (e2.x - (e1?.x ?: e2.x))
-                if (kotlin.math.abs(dx) > 90 && kotlin.math.abs(velocityX) > 150) {
-                    val cands = WayfindingNavigator.lastSearchResult?.candidatesRecommended.orEmpty()
-                    if (cands.isNotEmpty()) {
-                        candidateSwipeCursor = if (dx > 0) {
-                            (candidateSwipeCursor + 1) % cands.size
-                        } else {
-                            (candidateSwipeCursor - 1 + cands.size) % cands.size
-                        }
-                        val c = cands[candidateSwipeCursor]
-                        val msg = "${c.index}번 후보: 대중교통 약 ${c.transitMinutes}분 거리인 ${c.spokenPlaceWithAddrKo}예요."
-                        glassTouchpadStatusTv.text = "👉 [Swipe] Candidate #${c.index} (${c.name})"
-                        speakNative(msg, autoListenAfter = false)
+                val startX = e1?.x ?: return false
+                val startY = e1.y
+                val dx = e2.x - startX
+                val dy = e2.y - startY
+                // SOT-211 Intentional Horizontal Swipe Toggle: ignores <220px accidental thumb brushes while reliably toggling Live Mode ON/OFF!
+                if (kotlin.math.abs(dx) >= 220f &&
+                    kotlin.math.abs(dx) > kotlin.math.abs(dy) * 1.8f &&
+                    kotlin.math.abs(velocityX) >= 350f
+                ) {
+                    val turnOn = !aiEnabled
+                    setAiToggleState(turnOn)
+                    if (turnOn) {
+                        glassTouchpadStatusTv.text = "🟢 [Swipe] Live Mode ON — Speak naturally anytime!"
                     } else {
-                        setAiToggleState(!aiEnabled)
-                        glassTouchpadStatusTv.text = if (aiEnabled) "🟢 [Swipe] Live AI ON" else "🔴 [Swipe] Live AI OFF"
+                        glassTouchpadStatusTv.text = "🔴 [Swipe] Live Mode OFF — Swipe Left/Right to turn ON"
+                        speakUnifiedCalmFemale("라이브 모드를 껐어요. 다시 켜시려면 화면을 옆으로 밀어 주세요.", flush = true)
                     }
                     return true
                 }
@@ -874,7 +874,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener, SensorEventListene
             gravity = Gravity.CENTER
         }
         val padGuide = TextView(this).apply {
-            text = "• Single Tap: Mute Speech / Repeat / Confirm Route\n• Touch & Hold: 🎙️ Ask SOTA (or Speak Freely when Live Stream ON)\n• Double Tap: 📸 1280px High-Res Camera Snap\n• Swipe L/R: Cycle Candidates / Toggle Live Stream"
+            text = "• Hands-Free Voice: Just speak naturally when Live Mode is ON!\n• Single Tap: Mute Speech (Barge-in) / Repeat / Confirm Route\n• Double Tap: 📸 1280px High-Res Snap\n• Swipe L/R: Toggle Live Mode ON / OFF"
             setTextColor(Color.parseColor("#CBD5E1"))
             textSize = 12.5f
             gravity = Gravity.CENTER
@@ -901,16 +901,14 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener, SensorEventListene
                 setMargins(0, 0, 6, 0)
             }
             setOnClickListener {
-                val id = latestEntryId
-                if (id != null) {
-                    syncExecutor.execute {
-                        FeedbackLogStore.updateFeedback(this@MainActivity, id, vote = "UP")
-                        FeedbackLogStore.trySyncToServerAsync(this@MainActivity)
-                        runOnUiThread { renderHistoryList() }
-                    }
-                    SpatialEarconSynthesizer.play(EarconKind.TARGET_FOUND)
-                    Toast.makeText(this@MainActivity, "👍 Marked Helpful!", Toast.LENGTH_SHORT).show()
+                val id = ensureRatableEntryForFeedback()
+                syncExecutor.execute {
+                    FeedbackLogStore.updateFeedback(this@MainActivity, id, vote = "UP")
+                    FeedbackLogStore.trySyncToServerAsync(this@MainActivity)
+                    runOnUiThread { renderHistoryList() }
                 }
+                SpatialEarconSynthesizer.play(EarconKind.TARGET_FOUND)
+                Toast.makeText(this@MainActivity, "👍 Marked Helpful!", Toast.LENGTH_SHORT).show()
             }
         }
         val quickVoiceDownBtn = Button(this).apply {
@@ -923,14 +921,11 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener, SensorEventListene
                 setMargins(6, 0, 0, 0)
             }
             setOnClickListener {
-                val id = latestEntryId
-                if (id == null) {
-                    Toast.makeText(this@MainActivity, "No recent response to rate yet.", Toast.LENGTH_SHORT).show()
-                    return@setOnClickListener
-                }
+                val id = ensureRatableEntryForFeedback()
                 syncExecutor.execute {
                     FeedbackLogStore.updateFeedback(this@MainActivity, id, vote = "DOWN")
                     FeedbackLogStore.trySyncToServerAsync(this@MainActivity)
+                    runOnUiThread { renderHistoryList() }
                 }
                 isRecordingVoiceFeedback = true
                 glassTouchpadStatusTv.text = "📝 [Voice Feedback] Speak what went wrong..."
@@ -945,6 +940,64 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener, SensorEventListene
         panel.addView(touchpadZone)
         panel.addView(quickFbRow)
         return panel
+    }
+
+    private fun ensureRatableEntryForFeedback(): String {
+        GeminiLiveSessionManager.flushInProgressTurnIfAny(liveSessionCallbacks)
+        sessionLatestEntryId?.let { return it }
+
+        val snapFrame = grabCameraFrameJpeg(1024, 768, 82)
+        val hudState = buildString {
+            append(lastSpokenText ?: glassHudSpeechTv.text?.toString().orEmpty())
+            WayfindingNavigator.activeRoute?.let { append(" | 경로=${it.destination.name}(확정=${it.isConfirmedByUser})") }
+        }.ifBlank { "현재 화면·상태 즉시 피드백 스냅샷" }
+        val snapReply = NativeSotaAiClient.AutoAiReply(
+            ok = true,
+            model = if (GeminiLiveSessionManager.isLiveActive()) "gemini-3.8-live" else "sota-state-snapshot",
+            detectedModeTag = "LIVE_STATE_SNAPSHOT",
+            detectedModeLabelKo = "현재 화면·상태 즉시 피드백 스냅샷",
+            activeWindowSummary = GeminiLiveSessionManager.getSessionMemorySummaryKo(),
+            earconKind = EarconKind.SCANNING_TICK,
+            spokenKorean = hudState,
+            latencyMs = 0L
+        )
+        val created = FeedbackLogStore.addEntry(this, snapReply, snapFrame)
+        latestEntryId = created.id
+        sessionLatestEntryId = created.id
+        prependEntryCard(created)
+        return created.id
+    }
+
+    private fun runDirectHighResFallback(prompt: String, preCapturedFrameB64: String? = null) {
+        val usedFrame = preCapturedFrameB64 ?: grabCameraFrameJpeg(1280, 960, 88) ?: grabCurrentCameraFrame().base64Jpeg
+        ioExecutor.execute {
+            val reply = NativeSotaAiClient.analyzeAutoSceneFlashLite(
+                userQuery = prompt,
+                imageBase64Jpeg = usedFrame,
+                previousSpeech = lastSpokenText
+            )
+            runOnUiThread {
+                liveSessionCallbacks.onImmediatePrioritySpeech(
+                    modeBadge = "HIGH_RES_1280P",
+                    userText = "📸 1280px 정밀 확인",
+                    assistantText = reply.spokenKorean,
+                    frameB64 = usedFrame,
+                    earcon = reply.earconKind
+                )
+            }
+        }
+    }
+
+    private fun triggerGuaranteedHighResSnap(prompt: String) {
+        if (GeminiLiveSessionManager.isLiveActive()) {
+            GeminiLiveSessionManager.sendUserPromptAndHighResSnap(
+                userText = prompt,
+                callbacks = liveSessionCallbacks,
+                onFallbackNeeded = { q, frameB64 -> runDirectHighResFallback(q, frameB64) }
+            )
+        } else {
+            runDirectHighResFallback(prompt)
+        }
     }
 
     private fun updateGlassHudBanner(modeTag: String, latencyMs: Long, spoken: String) {
@@ -1000,7 +1053,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener, SensorEventListene
                     setMargins(0, 0, 8, 0)
                 }
                 setOnClickListener {
-                    tts?.stop()
+                    stopUnifiedSpeech()
                     runSingleInferenceStep(userQuery = chip.promptQuery)
                 }
             }
@@ -1031,13 +1084,12 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener, SensorEventListene
             spokenKorean = displaySpoken,
             latencyMs = latencyMs
         )
+        val saved = FeedbackLogStore.addEntry(this, replyObj, frameB64)
+        latestEntryId = saved.id
+        sessionLatestEntryId = saved.id
+        updateGlassHudBanner(modeTag, latencyMs, agentSpoken)
+        prependEntryCard(saved)
         syncExecutor.execute {
-            val saved = FeedbackLogStore.addEntry(this, replyObj, frameB64)
-            runOnUiThread {
-                latestEntryId = saved.id
-                updateGlassHudBanner(modeTag, latencyMs, agentSpoken)
-                prependEntryCard(saved)
-            }
             FeedbackLogStore.trySyncToServerAsync(this)
         }
     }
@@ -1223,7 +1275,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener, SensorEventListene
         if (aiEnabled) {
             setAiToggleState(false)
         }
-        tts?.stop()
+        stopUnifiedSpeech()
         val t0 = System.currentTimeMillis()
         candidateConfirmBox.removeAllViews()
         candidateConfirmBox.visibility = View.VISIBLE
@@ -1434,16 +1486,17 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener, SensorEventListene
         WayfindingNavigator.persistActiveRoute(this)
         candidateConfirmBox.visibility = View.GONE
         updateActiveNavBannerUi()
-        SpatialEarconSynthesizer.play(EarconKind.SIGNAL_GREEN)
-        speakNative(startSpeech)
-        logDialogueTurnAsFeedbackCard(
-            modeTag = "MISSION_STARTED",
-            modeLabelKo = "미션 출발 확정 및 동행 시작",
-            userCommand = "응 출발하자",
-            agentSpoken = startSpeech,
-            latencyMs = 50L
+        if (!aiEnabled) {
+            setAiToggleState(true)
+        }
+        GeminiLiveSessionManager.syncSilentContextNoteToLive("【길안내 출발 확정】 $startSpeech")
+        liveSessionCallbacks.onImmediatePrioritySpeech(
+            modeBadge = "MISSION_STARTED",
+            userText = "출발 확정",
+            assistantText = startSpeech,
+            frameB64 = grabCameraFrameJpeg(1024, 768, 80),
+            earcon = EarconKind.SIGNAL_GREEN
         )
-        setAiToggleState(true)
     }
 
     private fun updateActiveNavBannerUi() {
@@ -1502,7 +1555,11 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener, SensorEventListene
             val orientation = FloatArray(3)
             SensorManager.getRotationMatrixFromVector(rotMatrix, event.values)
             SensorManager.getOrientation(rotMatrix, orientation)
+            val prevAz = WayfindingNavigator.currentCompassHeadingDeg
             val azimuthDeg = ((Math.toDegrees(orientation[0].toDouble()).toFloat()) + 360f) % 360f
+            if (kotlin.math.abs(azimuthDeg - prevAz) >= 4.5f) {
+                GeminiLiveSessionManager.notifyDeviceMotion()
+            }
             WayfindingNavigator.currentCompassHeadingDeg = azimuthDeg
             WayfindingNavigator.hasCompassFix = true
         }
@@ -1510,27 +1567,170 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener, SensorEventListene
 
     override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) {}
 
+    private fun maybeAutoStartLiveCompanionOnLaunch() {
+        if (hasAutoStartedLiveOnce) return
+        if (checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED &&
+            checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+        ) {
+            hasAutoStartedLiveOnce = true
+            mainHandler.postDelayed({
+                if (!aiEnabled) setAiToggleState(true)
+            }, 350L)
+        }
+    }
+
+    /**
+     * Unified Barge-in + High-Sensitivity Focus Listen (`Touch & Hold` or `🎙️ Push-to-Talk`):
+     * Cuts off ongoing speech & drops stale server audio packets immediately, captures a 1280px frame,
+     * and opens an 8.5s high-sensitivity multimodal listening window with zero SpeechRecognizer conflict!
+     */
+    private fun triggerUnifiedBargeInAndFocusListen() {
+        isRecordingVoiceFeedback = false
+        stopUnifiedSpeech()
+        stopInlineVoiceListening()
+        if (!aiEnabled) {
+            setAiToggleState(true)
+        }
+        GeminiLiveSessionManager.activateUserBargeInFocusListen(liveSessionCallbacks)
+        SpatialEarconSynthesizer.play(EarconKind.BARGE_IN_ACK)
+        glassTouchpadStatusTv.text = "🎙️ [Listening Now] Speech muted & 1280px camera focused — Speak your command!"
+    }
+
     private fun setAiToggleState(enabled: Boolean) {
         aiEnabled = enabled
         mainHandler.removeCallbacks(realtimeLoopRunnable)
-        tts?.stop()
+        mainHandler.removeCallbacks(wakeWordRearmRunnable)
+        isWakeWordPassiveListen = false
+        stopInlineVoiceListening()
+        stopUnifiedSpeech()
 
         if (aiEnabled) {
-            aiToggleBtn.text = "🟢 Live Stream: ON"
+            aiToggleBtn.text = "🟢 Live Mode: ON"
             aiToggleBtn.setBackgroundColor(Color.parseColor("#00E676"))
             aiToggleBtn.setTextColor(Color.BLACK)
             openRearCamera()
+            SotaGlassCompanionService.startAlwaysOn(this)
             SpatialEarconSynthesizer.play(EarconKind.SIGNAL_GREEN)
             GeminiLiveSessionManager.startSession(this, liveSessionCallbacks)
         } else {
-            aiToggleBtn.text = "🔴 Live Stream: OFF"
+            aiToggleBtn.text = "🔴 Live Mode: OFF"
             aiToggleBtn.setBackgroundColor(Color.parseColor("#3B1219"))
             aiToggleBtn.setTextColor(Color.parseColor("#FFD7D7"))
             GeminiLiveSessionManager.stopSession()
-            stopInlineVoiceListening()
-            tts?.stop()
+            SotaGlassCompanionService.stopAlwaysOn(this)
             SpatialEarconSynthesizer.play(EarconKind.BARGE_IN_ACK)
-            glassTouchpadStatusTv.text = "⏸️ Live Stream paused — Tap Live Stream ON or Hold Touchpad"
+            glassTouchpadStatusTv.text = "⏸️ Live Mode OFF — Swipe L/R to turn ON and converse freely!"
+        }
+    }
+
+    private fun startPassiveWakeWordListen() {
+        if (!aiEnabled || checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) return
+        isWakeWordPassiveListen = true
+        isRecordingVoiceFeedback = false
+        ensureSpeechRecognizerInitialized()
+        try {
+            val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+                putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                putExtra(RecognizerIntent.EXTRA_LANGUAGE, "ko-KR")
+                putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
+                putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 2)
+            }
+            speechRecognizer?.startListening(intent)
+        } catch (_: Exception) {
+            isWakeWordPassiveListen = false
+        }
+    }
+
+    private fun ensureSpeechRecognizerInitialized() {
+        if (speechRecognizer != null) return
+        speechRecognizer = SpeechRecognizer.createSpeechRecognizer(this).apply {
+            setRecognitionListener(object : RecognitionListener {
+                override fun onReadyForSpeech(params: Bundle?) {
+                    isListeningMic = true
+                    if (!isWakeWordPassiveListen) {
+                        talkMicBtn.text = "👂 Listening..."
+                        talkMicBtn.setBackgroundColor(Color.parseColor("#FFD400"))
+                        talkMicBtn.setTextColor(Color.BLACK)
+                        if (::glassTouchpadStatusTv.isInitialized && !isRecordingVoiceFeedback) {
+                            glassTouchpadStatusTv.text = "👂 Mic Active — Speak your question or destination!"
+                        }
+                    }
+                }
+                override fun onBeginningOfSpeech() {}
+                override fun onRmsChanged(rmsdB: Float) {}
+                override fun onBufferReceived(buffer: ByteArray?) {}
+                override fun onEndOfSpeech() {
+                    isListeningMic = false
+                    talkMicBtn.text = "🎙️ Push-to-Talk"
+                    talkMicBtn.setBackgroundColor(Color.parseColor("#1E293B"))
+                    talkMicBtn.setTextColor(Color.parseColor("#FFD400"))
+                }
+                override fun onError(error: Int) {
+                    isListeningMic = false
+                    talkMicBtn.text = "🎙️ Push-to-Talk"
+                    talkMicBtn.setBackgroundColor(Color.parseColor("#1E293B"))
+                    talkMicBtn.setTextColor(Color.parseColor("#FFD400"))
+                    if (isWakeWordPassiveListen) {
+                        isWakeWordPassiveListen = false
+                        if (aiEnabled) mainHandler.postDelayed(wakeWordRearmRunnable, 800L)
+                        return
+                    }
+                    if (error == SpeechRecognizer.ERROR_CLIENT || error == SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS) {
+                        launchSystemVoiceFallbackDialog()
+                    } else if (::glassTouchpadStatusTv.isInitialized) {
+                        glassTouchpadStatusTv.text = "⚠️ Didn't catch that — Say 'Hey SOTA' or Hold Touchpad"
+                    }
+                }
+                override fun onResults(results: Bundle?) {
+                    isListeningMic = false
+                    talkMicBtn.text = "🎙️ Push-to-Talk"
+                    talkMicBtn.setBackgroundColor(Color.parseColor("#1E293B"))
+                    talkMicBtn.setTextColor(Color.parseColor("#FFD400"))
+                    val spoken = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
+                        ?.firstOrNull()?.trim().orEmpty()
+
+                    if (isWakeWordPassiveListen) {
+                        isWakeWordPassiveListen = false
+                        val now = System.currentTimeMillis()
+                        val wakeMatch = wakeWordRegex.find(spoken)
+                        if (wakeMatch != null) {
+                            val remainder = wakeMatch.groupValues[1].trim()
+                            if (remainder.length >= 2) {
+                                SpatialEarconSynthesizer.play(EarconKind.TARGET_FOUND)
+                                glassTouchpadStatusTv.text = "🗣️ [Hey SOTA]: \"$remainder\""
+                                processRecognizedSpeech(remainder)
+                            } else {
+                                // User just said "헤이 소타!" -> Arm 8s follow-up window!
+                                wakeFollowupUntilMs = now + 8500L
+                                SpatialEarconSynthesizer.play(EarconKind.TARGET_FOUND)
+                                glassTouchpadStatusTv.text = "👂 'Hey SOTA' Ready — Speak your question now!"
+                            }
+                        } else if (now < wakeFollowupUntilMs && spoken.length >= 2) {
+                            wakeFollowupUntilMs = 0L
+                            glassTouchpadStatusTv.text = "🗣️ [Command]: \"$spoken\""
+                            processRecognizedSpeech(spoken)
+                        }
+                        if (aiEnabled) mainHandler.postDelayed(wakeWordRearmRunnable, 700L)
+                        return
+                    }
+
+                    if (isRecordingVoiceFeedback) {
+                        GeminiLiveSessionManager.setMicPausedForFeedback(false)
+                    }
+                    if (spoken.isNotEmpty()) {
+                        processRecognizedSpeech(spoken)
+                    }
+                }
+                override fun onPartialResults(partialResults: Bundle?) {
+                    if (isWakeWordPassiveListen) return
+                    val partial = partialResults?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
+                        ?.firstOrNull()?.trim()
+                    if (!partial.isNullOrBlank() && ::glassTouchpadStatusTv.isInitialized) {
+                        glassTouchpadStatusTv.text = "👂 Hearing: \"$partial\""
+                    }
+                }
+                override fun onEvent(eventType: Int, params: Bundle?) {}
+            })
         }
     }
 
@@ -1539,11 +1739,11 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener, SensorEventListene
             requestRuntimePermissionsIfNeeded()
             return
         }
-        // Prevent microphone collision! When Gemini Live Stream is ON, `AudioRecord` already streams the mic live — only pause Live mic if recording a `👎 Bad` feedback note!
+        isWakeWordPassiveListen = false
+        mainHandler.removeCallbacks(wakeWordRearmRunnable)
         if (GeminiLiveSessionManager.isLiveActive() && !isRecordingVoiceFeedback) {
             GeminiLiveSessionManager.interruptPlaybackBargeIn()
-            SpatialEarconSynthesizer.play(EarconKind.BARGE_IN_ACK)
-            glassTouchpadStatusTv.text = "🎙️ Live Mic Active — Just speak freely now!"
+            glassTouchpadStatusTv.text = "🎙️ Hands-Free Live Mic Active — Just speak naturally!"
             return
         }
         if (GeminiLiveSessionManager.isLiveActive() && isRecordingVoiceFeedback) {
@@ -1552,64 +1752,12 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener, SensorEventListene
         inferenceEpoch += 1
         requestInFlight = false
         mainHandler.removeCallbacks(realtimeLoopRunnable)
-        tts?.stop()
+        stopUnifiedSpeech()
         SpatialEarconSynthesizer.play(EarconKind.SCANNING_TICK)
 
         try {
-            if (speechRecognizer == null) {
-                speechRecognizer = SpeechRecognizer.createSpeechRecognizer(this).apply {
-                    setRecognitionListener(object : RecognitionListener {
-                        override fun onReadyForSpeech(params: Bundle?) {
-                            isListeningMic = true
-                            talkMicBtn.text = "👂 Listening..."
-                            talkMicBtn.setBackgroundColor(Color.parseColor("#FFD400"))
-                            talkMicBtn.setTextColor(Color.BLACK)
-                            if (::glassTouchpadStatusTv.isInitialized && !isRecordingVoiceFeedback) {
-                                glassTouchpadStatusTv.text = "👂 Mic Active — Speak your question or destination!"
-                            }
-                        }
-                        override fun onBeginningOfSpeech() {}
-                        override fun onRmsChanged(rmsdB: Float) {}
-                        override fun onBufferReceived(buffer: ByteArray?) {}
-                        override fun onEndOfSpeech() {
-                            isListeningMic = false
-                            talkMicBtn.text = "🎙️ Push-to-Talk"
-                            talkMicBtn.setBackgroundColor(Color.parseColor("#1E293B"))
-                            talkMicBtn.setTextColor(Color.parseColor("#FFD400"))
-                        }
-                        override fun onError(error: Int) {
-                            GeminiLiveSessionManager.setMicPausedForFeedback(false)
-                            isListeningMic = false
-                            talkMicBtn.text = "🎙️ Push-to-Talk"
-                            talkMicBtn.setBackgroundColor(Color.parseColor("#1E293B"))
-                            talkMicBtn.setTextColor(Color.parseColor("#FFD400"))
-                            if (error == SpeechRecognizer.ERROR_CLIENT || error == SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS) {
-                                launchSystemVoiceFallbackDialog()
-                            } else if (::glassTouchpadStatusTv.isInitialized) {
-                                glassTouchpadStatusTv.text = "⚠️ Didn't catch that — Hold Touchpad to try again"
-                            }
-                        }
-                        override fun onResults(results: Bundle?) {
-                            GeminiLiveSessionManager.setMicPausedForFeedback(false)
-                            isListeningMic = false
-                            talkMicBtn.text = "🎙️ Push-to-Talk"
-                            talkMicBtn.setBackgroundColor(Color.parseColor("#1E293B"))
-                            talkMicBtn.setTextColor(Color.parseColor("#FFD400"))
-                            val spoken = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
-                                ?.firstOrNull()?.trim() ?: return
-                            processRecognizedSpeech(spoken)
-                        }
-                        override fun onPartialResults(partialResults: Bundle?) {
-                            val partial = partialResults?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
-                                ?.firstOrNull()?.trim()
-                            if (!partial.isNullOrBlank() && ::glassTouchpadStatusTv.isInitialized) {
-                                glassTouchpadStatusTv.text = "👂 Hearing: \"$partial\""
-                            }
-                        }
-                        override fun onEvent(eventType: Int, params: Bundle?) {}
-                    })
-                }
-            }
+            try { speechRecognizer?.cancel() } catch (_: Exception) {}
+            ensureSpeechRecognizerInitialized()
 
             val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
                 putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
@@ -1685,7 +1833,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener, SensorEventListene
      * 3. Otherwise sends the user's question + live camera frame into the multi-turn conversational Gemini agent!
      */
     private fun handleUserSpokenConversation(spoken: String) {
-        tts?.stop()
+        stopUnifiedSpeech()
         if (spoken.contains("그만") || spoken.contains("멈춰") || spoken.contains("조용")) {
             return
         }
@@ -1790,8 +1938,37 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener, SensorEventListene
             }
         }
 
-        // LUM-148, 149 & SOT-158, 161: Never route vision/item-finding/expiry/memory/vending utterances to TMAP destination search!
-        val isVisionOrMemoryRequest = Regex("읽어|유통기한|소비기한|제조일자|기한|날짜|글씨|글자|체크해|기억|외워|어디\\s*있어|몇\\s*번째\\s*칸|어떤게|보여|보이는|뭐야|뭔지|상황\\s*설명|물\\s*찾아|고추장|된장|쌈장|반찬|우유|주스|생수|자판기|정수기|샴푸|린스|약봉지|안약|영양제|카드|인덕션|얼룩|청소기").containsMatchIn(spoken)
+        // SOT-181: Continuous Object/Label Search Intent ('~ 찾으러 가자', '~ 찾아줘', '~ 보이면 알려줘')!
+        // Even if Live Stream was OFF, automatically turn ON Live Stream + start 4-State Active Watch so look-alike items & target appearance are tracked continuously!
+        val isPlaceDestinationLike = Regex("(?:역|마트|백화점|병원|약국|은행|학교|공원|정류장|식당|카페|출구|동|구|로|길)$")
+        val watchIntentMatch = Regex("^(.+?)\\s*(?:찾으러\\s*(?:가자|갈래|가볼까)|찾아\\s*(?:줘|보자|볼까)|보이면\\s*(?:알려|말해)\\s*줘?|나오면\\s*(?:알려|말해)\\s*줘?)$").find(spoken.trim())
+        if (watchIntentMatch != null) {
+            val rawTarget = watchIntentMatch.groupValues[1]
+                .replace(Regex("^(?:소타야|소타|지금|우리|냉장고에서|선반에서|방에서|책상에서)\\s*"), "")
+                .replace(Regex("(?:을|를|이|가)$"), "")
+                .trim()
+            if (rawTarget.isNotEmpty() && !isPlaceDestinationLike.containsMatchIn(rawTarget)) {
+                GeminiLiveSessionManager.startSilentTargetWatch(rawTarget, 90_000L)
+                if (!aiEnabled) {
+                    setAiToggleState(true)
+                }
+                val startWatchSpeech = "$rawTarget 탐색 모드를 켰어요. 주변을 천천히 비춰주시면 다른 대상과 구분해 드리고, $rawTarget 이 보이면 바로 알려드릴게요."
+                updateGlassHudBanner("ACTIVE_WATCH", 20L, startWatchSpeech)
+                glassTouchpadStatusTv.text = "🔍 Searching '$rawTarget' (Live Watch ON)..."
+                if (!GeminiLiveSessionManager.isLiveActive()) {
+                    speakNative(startWatchSpeech, autoListenAfter = false)
+                } else {
+                    mainHandler.postDelayed({
+                        GeminiLiveSessionManager.speakProactiveAlertOverLiveSession(startWatchSpeech)
+                    }, 900L)
+                }
+                logDialogueTurnAsFeedbackCard("ACTIVE_WATCH", "연속 목표 탐색 시작 ($rawTarget)", spoken, startWatchSpeech)
+                return
+            }
+        }
+
+        // Structural Vision / Reading / Memory utterance check (Zero item-noun hardcoding!)
+        val isVisionOrMemoryRequest = Regex("읽어|유통기한|소비기한|제조일자|기한|날짜|글씨|글자|체크해|기억|외워|어디\\s*있어|몇\\s*번째\\s*칸|어떤게|보여|보이는|뭐야|뭔지|상황\\s*설명|자판기|정수기|인덕션|얼룩").containsMatchIn(spoken)
         if (isVisionOrMemoryRequest) {
             runSingleInferenceStep(userQuery = spoken)
             return
@@ -1807,8 +1984,18 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener, SensorEventListene
             }
         }
 
-        // LUM-135, LUM-137, LUM-138: Only trigger barge-in place search when at least a real place noun (>= 2 chars, not a verb) remains
-        if (Regex("^(?:그냥|다시|아니|목적지)\\s+").containsMatchIn(spoken.trim()) && cleanedPlaceCandidate.length >= 2 && !spoken.contains("?")) {
+        // SOT-188: Conversational / safety / consumption questions MUST go to vision inference, NEVER to TMAP map search!
+        val isConversationalQuestion = Regex("\\?|되냐|돼|될까|마셔|먹어|타지|말고|어때|이거|얘|저거|뭐|몇|있어|없어|맞아|아니야|괜찮").containsMatchIn(spoken)
+        if (isConversationalQuestion) {
+            triggerGuaranteedHighResSnap(spoken)
+            return
+        }
+
+        // LUM-135, LUM-137, LUM-138: Only trigger barge-in place search when a previous search exists and a concise place noun remains
+        if (WayfindingNavigator.lastSearchResult != null &&
+            Regex("^(?:그냥|다시|아니|목적지)\\s+").containsMatchIn(spoken.trim()) &&
+            cleanedPlaceCandidate.length in 2..12
+        ) {
             WayfindingNavigator.clearRoute()
             searchDestinationAndPromptUser(cleanedPlaceCandidate)
             return
@@ -1858,29 +2045,85 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener, SensorEventListene
         return Triple(isTooDark, isLowLight, hasHighGlare)
     }
 
-    private fun grabCameraFrameJpeg(width: Int, height: Int, quality: Int): String? {
+    private fun safeGrabBitmapOnUi(width: Int, height: Int): Bitmap? {
         if (!cameraTextureView.isAvailable) return null
-        val bmp: Bitmap = cameraTextureView.getBitmap(width, height) ?: return null
-        val baos = ByteArrayOutputStream()
-        bmp.compress(Bitmap.CompressFormat.JPEG, quality, baos)
-        return Base64.encodeToString(baos.toByteArray(), Base64.NO_WRAP)
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            return try { cameraTextureView.getBitmap(width, height) } catch (_: Exception) { null }
+        }
+        val latch = java.util.concurrent.CountDownLatch(1)
+        var out: Bitmap? = null
+        mainHandler.post {
+            try {
+                if (cameraTextureView.isAvailable) {
+                    out = cameraTextureView.getBitmap(width, height)
+                }
+            } catch (_: Exception) {
+            } finally {
+                latch.countDown()
+            }
+        }
+        latch.await(180L, java.util.concurrent.TimeUnit.MILLISECONDS)
+        return out
+    }
+
+    private fun grabStreamFrameAndCheckMotion(): Pair<String, Boolean>? {
+        val bmp: Bitmap = safeGrabBitmapOnUi(960, 720) ?: return null
+        try {
+            val grid = IntArray(48)
+            var idx = 0
+            for (gy in 0 until 6) {
+                val py = (gy * bmp.height / 6) + (bmp.height / 12)
+                for (gx in 0 until 8) {
+                    val px = (gx * bmp.width / 8) + (bmp.width / 16)
+                    val c = bmp.getPixel(px.coerceIn(0, bmp.width - 1), py.coerceIn(0, bmp.height - 1))
+                    grid[idx++] = (((c shr 16) and 0xFF) * 299 + ((c shr 8) and 0xFF) * 587 + (c and 0xFF) * 114) / 1000
+                }
+            }
+            val prev = prevMotionGrid
+            prevMotionGrid = grid
+            var changedCells = 0
+            if (prev != null && prev.size == grid.size) {
+                for (i in grid.indices) {
+                    if (kotlin.math.abs(grid[i] - prev[i]) >= 18) changedCells++
+                }
+            }
+            val sceneChanged = prev == null || changedCells >= 14
+            val baos = ByteArrayOutputStream()
+            bmp.compress(Bitmap.CompressFormat.JPEG, 82, baos)
+            return Base64.encodeToString(baos.toByteArray(), Base64.NO_WRAP) to sceneChanged
+        } finally {
+            bmp.recycle()
+        }
+    }
+
+    private fun grabCameraFrameJpeg(width: Int, height: Int, quality: Int): String? {
+        val bmp: Bitmap = safeGrabBitmapOnUi(width, height) ?: return null
+        try {
+            val baos = ByteArrayOutputStream()
+            bmp.compress(Bitmap.CompressFormat.JPEG, quality, baos)
+            return Base64.encodeToString(baos.toByteArray(), Base64.NO_WRAP)
+        } finally {
+            bmp.recycle()
+        }
     }
 
     private fun grabCurrentCameraFrame(): CapturedFrameResult {
-        if (!cameraTextureView.isAvailable) return CapturedFrameResult(null, false, false, false)
-        val bmp: Bitmap = cameraTextureView.getBitmap(1024, 768) ?: return CapturedFrameResult(null, false, false, false)
-        val (tooDark, lowLight, highGlare) = analyzeFrameLuminance(bmp)
-        val baos = ByteArrayOutputStream()
-        bmp.compress(Bitmap.CompressFormat.JPEG, 85, baos)
-        val b64 = Base64.encodeToString(baos.toByteArray(), Base64.NO_WRAP)
-        return CapturedFrameResult(b64, tooDark, lowLight, highGlare)
+        val bmp: Bitmap = safeGrabBitmapOnUi(1024, 768) ?: return CapturedFrameResult(null, false, false, false)
+        try {
+            val (tooDark, lowLight, highGlare) = analyzeFrameLuminance(bmp)
+            val baos = ByteArrayOutputStream()
+            bmp.compress(Bitmap.CompressFormat.JPEG, 82, baos)
+            val b64 = Base64.encodeToString(baos.toByteArray(), Base64.NO_WRAP)
+            return CapturedFrameResult(b64, tooDark, lowLight, highGlare)
+        } finally {
+            bmp.recycle()
+        }
     }
 
     private fun runSingleInferenceStep(userQuery: String = "") {
         if (GeminiLiveSessionManager.isLiveActive()) {
-            GeminiLiveSessionManager.sendUserPromptAndHighResSnap(
-                userQuery.ifBlank { "지금 눈앞에 보이는 대상과 글자를 정확히 확인해 알려줘." },
-                liveSessionCallbacks
+            triggerGuaranteedHighResSnap(
+                userQuery.ifBlank { "지금 눈앞에 보이는 핵심 대상과 글자, 보행 환경을 15단어 이내로 쉽게 알려줘." }
             )
             return
         }
@@ -2037,6 +2280,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener, SensorEventListene
                 )
                 runOnUiThread {
                     latestEntryId = savedEntry.id
+                    sessionLatestEntryId = savedEntry.id
                     prependEntryCard(savedEntry)
                 }
                 FeedbackLogStore.trySyncToServerAsync(this)
@@ -2102,9 +2346,10 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener, SensorEventListene
         }
 
         val timeMeta = TextView(this).apply {
-            text = "🕒 ${entry.displayTime}  ·  ⏱️ ${entry.latencyMs}ms"
+            val memPart = if (entry.activeWindowSummary.isNotBlank()) "\n🧠 ${entry.activeWindowSummary}" else ""
+            text = "🕒 ${entry.displayTime}  ·  ⏱️ ${entry.latencyMs}ms  ·  ${entry.model}$memPart"
             setTextColor(Color.parseColor("#94A3B8"))
-            textSize = 12.5f
+            textSize = 12f
             setPadding(0, 4, 0, 6)
         }
 
@@ -2200,7 +2445,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener, SensorEventListene
             }
             setOnFocusChangeListener { _, hasFocus ->
                 if (hasFocus) {
-                    tts?.stop()
+                    stopUnifiedSpeech()
                     cameraTextureView.visibility = View.GONE
                     candidateConfirmBox.visibility = View.GONE
                     activeNavBanner.maxLines = 1
@@ -2213,7 +2458,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener, SensorEventListene
                 }
             }
             setOnClickListener {
-                tts?.stop()
+                stopUnifiedSpeech()
                 cameraTextureView.visibility = View.GONE
                 candidateConfirmBox.visibility = View.GONE
                 historyScrollView.postDelayed({
@@ -2273,7 +2518,13 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener, SensorEventListene
                 chars.get(CameraCharacteristics.LENS_FACING) == CameraCharacteristics.LENS_FACING_BACK
             } ?: manager.cameraIdList.firstOrNull() ?: return
 
-            surfaceTexture.setDefaultBufferSize(640, 480)
+            val sizes = manager.getCameraCharacteristics(rearCameraId)
+                .get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP)
+                ?.getOutputSizes(SurfaceTexture::class.java)
+            val bestHiRes = sizes
+                ?.filter { it.width in 1280..1920 && it.height in 720..1440 }
+                ?.minByOrNull { kotlin.math.abs(it.width - 1280) + kotlin.math.abs(it.height - 960) }
+            surfaceTexture.setDefaultBufferSize(bestHiRes?.width ?: 1280, bestHiRes?.height ?: 960)
             val previewSurface = Surface(surfaceTexture)
 
             manager.openCamera(rearCameraId, object : CameraDevice.StateCallback() {
@@ -2347,38 +2598,150 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener, SensorEventListene
             if (cameraTextureView.isAvailable) {
                 openRearCamera()
             }
+            maybeAutoStartLiveCompanionOnLaunch()
         }
+    }
+
+    private fun lockCalmFemaleKoreanVoice(engine: TextToSpeech) {
+        engine.setAudioAttributes(
+            android.media.AudioAttributes.Builder()
+                .setUsage(android.media.AudioAttributes.USAGE_ASSISTANCE_ACCESSIBILITY)
+                .setContentType(android.media.AudioAttributes.CONTENT_TYPE_SPEECH)
+                .build()
+        )
+        engine.language = Locale.KOREAN
+        val koVoices = engine.voices
+            ?.filter { v ->
+                v.locale.language.equals("ko", ignoreCase = true) &&
+                    !v.name.lowercase().contains("kod") &&
+                    !v.name.lowercase().contains("koe") &&
+                    !v.name.lowercase().contains("male") &&
+                    v.features?.none { f -> f.lowercase().contains("male") && !f.lowercase().contains("female") } != false
+            }
+            .orEmpty()
+        // SOT-204 FIX: Prefer public `-local` voices over internal `-seanet-embedded` handles so LocalSynthesizer NEVER throws synthesizeWithoutLoadingVoice() failed!
+        val calmFemale = koVoices.firstOrNull { !it.isNetworkConnectionRequired && !it.name.lowercase().contains("seanet") && it.name.lowercase().contains("ism") }
+            ?: koVoices.firstOrNull { !it.isNetworkConnectionRequired && !it.name.lowercase().contains("seanet") && it.name.lowercase().contains("koc") }
+            ?: koVoices.firstOrNull { !it.isNetworkConnectionRequired && !it.name.lowercase().contains("seanet") }
+            ?: koVoices.firstOrNull { !it.isNetworkConnectionRequired && it.name.lowercase().contains("ism") }
+            ?: koVoices.firstOrNull { !it.isNetworkConnectionRequired }
+            ?: koVoices.firstOrNull()
+        if (calmFemale != null) {
+            engine.voice = calmFemale
+            android.util.Log.i("SotaVoice", "Locked calm female Korean voice=${calmFemale.name} (available=${koVoices.map { it.name }})")
+        }
+        engine.setPitch(1.0f)
+        engine.setSpeechRate(0.98f)
+    }
+
+    private fun stopUnifiedSpeech() {
+        activeUtteranceId = null
+        pendingInitSpeech = null
+        GeminiLiveSessionManager.setLocalSpeakerActive(false)
+        tts?.stop()
+    }
+
+    private fun speakUnifiedCalmFemale(
+        rawText: String,
+        flush: Boolean = true,
+        autoListenAfter: Boolean = false
+    ) {
+        val natural = NativeSotaAiClient.cleanMovementRelativeDirection(rawText)
+        if (natural.isBlank()) return
+        if (!ttsReady) {
+            pendingInitSpeech = natural
+            return
+        }
+        val uid = if (autoListenAfter) {
+            "sota_question_${System.currentTimeMillis()}"
+        } else {
+            "sota_voice_${System.currentTimeMillis()}"
+        }
+        activeUtteranceId = uid
+        val estMaxMs = (natural.length * 180L).coerceIn(2400L, 11_000L)
+        GeminiLiveSessionManager.setLocalSpeakerActive(true, estMaxMs)
+        val queueMode = if (flush) TextToSpeech.QUEUE_FLUSH else TextToSpeech.QUEUE_ADD
+        tts?.speak(natural, queueMode, null, uid)
     }
 
     override fun onInit(status: Int) {
         if (status == TextToSpeech.SUCCESS) {
-            tts?.language = Locale.KOREAN
-            tts?.setSpeechRate(1.08f)
-            tts?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
-                override fun onStart(utteranceId: String?) {}
-                override fun onDone(utteranceId: String?) {
-                    // Only auto-open inline microphone for explicit Planning / Route Confirmation questions!
-                    if (utteranceId?.startsWith("sota_question_") == true) {
-                        mainHandler.postDelayed({ startInlineVoiceListening() }, 250L)
-                    } else if (aiEnabled) {
-                        // Event-driven next frame trigger: scan next camera frame 650ms after TTS finishes speaking!
-                        mainHandler.removeCallbacks(realtimeLoopRunnable)
-                        mainHandler.postDelayed(realtimeLoopRunnable, 650L)
+            tts?.let { engine ->
+                lockCalmFemaleKoreanVoice(engine)
+                engine.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
+                    override fun onStart(utteranceId: String?) {
+                        if (utteranceId != null) activeUtteranceId = utteranceId
+                    }
+                    override fun onDone(utteranceId: String?) {
+                        if (utteranceId == null || utteranceId == activeUtteranceId) {
+                            activeUtteranceId = null
+                            GeminiLiveSessionManager.setLocalSpeakerActive(false)
+                        }
+                        if (utteranceId?.startsWith("sota_question_") == true && !GeminiLiveSessionManager.isLiveActive()) {
+                            mainHandler.postDelayed({ startInlineVoiceListening() }, 250L)
+                        }
+                    }
+                    override fun onStop(utteranceId: String?, interrupted: Boolean) {
+                        if (utteranceId == null || utteranceId == activeUtteranceId) {
+                            activeUtteranceId = null
+                            GeminiLiveSessionManager.setLocalSpeakerActive(false)
+                        }
+                    }
+                    @Deprecated("Deprecated in Java")
+                    override fun onError(utteranceId: String?) {
+                        if (utteranceId == null || utteranceId == activeUtteranceId) {
+                            activeUtteranceId = null
+                            GeminiLiveSessionManager.setLocalSpeakerActive(false)
+                        }
+                    }
+                    override fun onError(utteranceId: String?, errorCode: Int) {
+                        if (utteranceId == null || utteranceId == activeUtteranceId) {
+                            activeUtteranceId = null
+                            GeminiLiveSessionManager.setLocalSpeakerActive(false)
+                        }
+                    }
+                })
+            }
+            ttsReady = true
+            pendingInitSpeech?.let { queued ->
+                pendingInitSpeech = null
+                speakUnifiedCalmFemale(queued, flush = true)
+            }
+        } else {
+            // Fallback to system default engine if Google TTS package is absent
+            tts = TextToSpeech(this) { fallbackStatus ->
+                if (fallbackStatus == TextToSpeech.SUCCESS) {
+                    tts?.let { lockCalmFemaleKoreanVoice(it) }
+                    ttsReady = true
+                    pendingInitSpeech?.let { queued ->
+                        pendingInitSpeech = null
+                        speakUnifiedCalmFemale(queued, flush = true)
                     }
                 }
-                override fun onError(utteranceId: String?) {}
-            })
+            }
         }
     }
 
     private fun speakNative(text: String, autoListenAfter: Boolean = false) {
-        val naturalSpeech = NativeSotaAiClient.cleanMovementRelativeDirection(text)
-        val utterId = if (autoListenAfter) {
-            "sota_question_${System.currentTimeMillis()}"
-        } else {
-            "sota_native_${System.currentTimeMillis()}"
+        speakUnifiedCalmFemale(text, flush = true, autoListenAfter = autoListenAfter)
+    }
+
+    override fun onResume() {
+        super.onResume()
+        if (checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) {
+            if (cameraTextureView.isAvailable && cameraDevice == null) {
+                openRearCamera()
+            }
+            if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
+                if (!aiEnabled) {
+                    mainHandler.postDelayed({
+                        if (!aiEnabled) setAiToggleState(true)
+                    }, 300L)
+                } else if (!GeminiLiveSessionManager.isLiveActive()) {
+                    GeminiLiveSessionManager.startSession(this, liveSessionCallbacks)
+                }
+            }
         }
-        tts?.speak(naturalSpeech, TextToSpeech.QUEUE_FLUSH, null, utterId)
     }
 
     override fun onDestroy() {
@@ -2388,7 +2751,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener, SensorEventListene
         try { sensorManager?.unregisterListener(this) } catch (_: Exception) {}
         try { speechRecognizer?.destroy() } catch (_: Exception) {}
         closeRearCamera()
-        tts?.stop()
+        stopUnifiedSpeech()
         tts?.shutdown()
         ioExecutor.shutdownNow()
         syncExecutor.shutdownNow()

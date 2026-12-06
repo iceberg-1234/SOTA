@@ -132,7 +132,7 @@ function inferExpectedModesForVizWizQuestion(
   };
 }
 
-async function fetchOrCacheImage(
+export async function fetchOrCacheImage(
   url: string,
   cacheKey: string,
 ): Promise<{ base64: string; mimeType: "image/jpeg" | "image/png" | "image/webp" } | null> {
@@ -162,7 +162,7 @@ async function fetchOrCacheImage(
   return null;
 }
 
-async function buildBatchItems(
+export async function buildBatchItems(
   batchSize: number,
   offset: number,
 ): Promise<BenchmarkEvalItem[]> {
@@ -250,7 +250,7 @@ async function buildBatchItems(
   return allPool.slice(offset, offset + batchSize);
 }
 
-function diagnoseFailures(
+export function diagnoseFailures(
   item: BenchmarkEvalItem,
   stepOk: boolean,
   detectedMode: AutoDetectedSceneMode,

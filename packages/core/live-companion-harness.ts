@@ -375,11 +375,469 @@ export class StatefulActionGuideFsm {
   }
 }
 
+export type SearchMatchState =
+  | "TARGET_FOUND"
+  | "DIFFERENT_CANDIDATE"
+  | "LABEL_HIDDEN"
+  | "NOTHING_RELEVANT";
+
+export class StatefulTargetSearchCoach {
+  private lastReportedCandidate = "";
+  private lastHiddenHintAtMs = 0;
+
+  evaluateFrame(
+    target: string,
+    obs: {
+      matchState: SearchMatchState;
+      observedItemName: string;
+      guidanceKo: string;
+    },
+    nowMs = Date.now(),
+  ): { shouldSpeak: boolean; completed: boolean; spokenKo: string } {
+    if (obs.matchState === "TARGET_FOUND") {
+      return {
+        shouldSpeak: true,
+        completed: true,
+        spokenKo: verifyAndSanitizeSpokenOutput(`찾았어요! ${obs.guidanceKo}`),
+      };
+    }
+    if (obs.matchState === "DIFFERENT_CANDIDATE") {
+      const norm = obs.observedItemName.trim().toLowerCase().replace(/\s+/g, "");
+      if (norm && norm !== "none" && norm !== this.lastReportedCandidate) {
+        this.lastReportedCandidate = norm;
+        return {
+          shouldSpeak: true,
+          completed: false,
+          spokenKo: verifyAndSanitizeSpokenOutput(
+            `지금 비추신 건 ${obs.observedItemName.trim()}이에요. ${target}을 찾으시려면 옆에 있는 다른 걸 비춰 보실래요?`,
+          ),
+        };
+      }
+    }
+    if (obs.matchState === "LABEL_HIDDEN" && nowMs - this.lastHiddenHintAtMs > 8500) {
+      this.lastHiddenHintAtMs = nowMs;
+      return {
+        shouldSpeak: true,
+        completed: false,
+        spokenKo:
+          "뒷면이거나 글자가 가려져 잘 안 보여요. 각도를 살짝 바꿔 앞쪽을 비춰 보실래요?",
+      };
+    }
+    return { shouldSpeak: false, completed: false, spokenKo: "" };
+  }
+}
+export interface BlindSpatialGraspObservation {
+  itemLabelKo: string;
+  bodyDirectionKo: string; // e.g. "바로 정면", "조금 오른쪽", "왼쪽"
+  reachDistanceCm?: number;
+  stepsAhead?: number;
+  handVisible?: boolean;
+  handAdjustKo?: string; // e.g. "지금 오른손이 닿아 있는 앞쪽 통 바로 뒤로 한 뼘 더 넣으세요"
+  tactileOrderKo?: string; // e.g. "선반 앞턱을 짚고 맨 앞 통 하나를 지나 바로 뒤 포개진 두 통 중 아래쪽"
+  stackedUnderOtherItem?: boolean;
+  spillOrBurnRisk?: boolean;
+}
+
 /**
- * Layer D: Runtime Output Guardrail (Model-Agnostic Invariant Filter)
+ * Blind Proprioceptive & Tactile Grasp Formatter (`SOT-194` / `SOT-211`):
+ * Never relies on unseen colors ("녹색 뚜껑") or adjacent printed labels ("고추장 통 밑").
+ * Prioritizes: 1) Visible hand-relative guidance, 2) Body direction + tactile count/stacking order, 3) Safe extraction/grasp mechanics!
  */
+export function formatBlindGraspGuidanceKo(
+  obs: BlindSpatialGraspObservation,
+): string {
+  const cleanColorless = (s: string) =>
+    s
+      .replace(/(?:녹색|초록색?|빨간색?|파란색?|노란색?|검은색?|흰색|하얀색?)\s*(?:뚜껑|통|용기)/g, "통")
+      .trim();
+  const extractTip = obs.stackedUnderOtherItem
+    ? " 위에 얹힌 물건을 먼저 옆으로 들어 올린 뒤 아래쪽 양옆을 잡으세요."
+    : obs.spillOrBurnRisk
+      ? " 쏟을 수 있으니 바닥을 살살 쓸어서 잡으세요."
+      : "";
+
+  if (obs.handVisible && obs.handAdjustKo?.trim()) {
+    return verifyAndSanitizeSpokenOutput(
+      `${cleanColorless(obs.handAdjustKo)}${extractTip}`,
+    );
+  }
+  const dir = obs.bodyDirectionKo.trim() || "바로 정면";
+  const cm = obs.reachDistanceCm;
+  const dist =
+    cm !== undefined && cm > 0
+      ? cm <= 25
+        ? "바로 앞 한 뼘 거리에"
+        : cm <= 65
+          ? "팔 뻗을 거리에"
+          : "팔을 끝까지 뻗을 거리에"
+      : obs.stepsAhead !== undefined && obs.stepsAhead > 0
+        ? `${Math.round(obs.stepsAhead)}걸음 앞에`
+        : "팔 뻗을 거리에";
+  const tactile = obs.tactileOrderKo?.trim()
+    ? ` ${cleanColorless(obs.tactileOrderKo)},`
+    : "";
+
+  return verifyAndSanitizeSpokenOutput(
+    `${dir}, ${dist}${tactile} ${obs.itemLabelKo.trim()} 있어요.${extractTip}`,
+  );
+}
+
+/**
+ * Deterministic Code-Level Watch Target Extractor (SOT-194):
+ * Guarantees `activeWatchTarget` turns ON immediately from user speech transcript even if the LLM skips calling `start_watching_target`!
+ */
+/**
+ * Structured Intra-Session Working Memory (`SOT-196`):
+ * Separates the immutable `primaryGoalTarget` (e.g. "OKR 책") from `spatialReferenceLandmarks`
+ * (e.g. "주황색 책", "흰색 책" mentioned when answering "어떤 책 사이야?") and `rejectedCandidates`
+ * so holding up an adjacent landmark NEVER triggers a false-positive confirmation!
+ */
+export class IntraSessionWorkingMemory {
+  private primaryGoalTarget: string | null = null;
+  private goalExpiresAtMs = 0;
+  private readonly spatialReferenceLandmarks = new Set<string>();
+  private readonly rejectedCandidates = new Set<string>();
+
+  setGoalTarget(target: string, nowMs = Date.now(), ttlMs = 180_000): void {
+    const clean = target.trim();
+    if (!clean) return;
+    if (this.primaryGoalTarget !== clean) {
+      this.spatialReferenceLandmarks.clear();
+      this.rejectedCandidates.clear();
+    }
+    this.primaryGoalTarget = clean;
+    this.goalExpiresAtMs = nowMs + ttlMs;
+  }
+
+  getActiveGoal(nowMs = Date.now()): string | null {
+    if (this.primaryGoalTarget && nowMs > this.goalExpiresAtMs) {
+      this.clear();
+      return null;
+    }
+    return this.primaryGoalTarget;
+  }
+
+  recordAssistantExplanationLandmarks(spokenKo: string, nowMs = Date.now()): string[] {
+    const goal = this.getActiveGoal(nowMs);
+    if (!goal) return [];
+    const added: string[] = [];
+    // Extract X and Y from relational landmark phrases like "주황색 책과 흰색 책 사이", "노트북 옆"
+    const betweenMatch = /([가-힣A-Za-z0-9\s]{1,12}?)(?:과|와|이랑|하고)\s*([가-힣A-Za-z0-9\s]{1,12}?)\s*사이/.exec(
+      spokenKo,
+    );
+    const candidates = betweenMatch
+      ? [betweenMatch[1].trim(), betweenMatch[2].trim()]
+      : [];
+    const besideMatch = /([가-힣A-Za-z0-9\s]{1,12}?)\s*(?:바로\s*)?(?:옆|왼쪽|오른쪽|아래|위)/.exec(
+      spokenKo,
+    );
+    if (besideMatch) candidates.push(besideMatch[1].trim());
+
+    for (const c of candidates) {
+      const cleaned = c.replace(/^(?:화면|책장|선반|책상|정면|오른쪽|왼쪽)\s*/, "").trim();
+      if (
+        cleaned.length >= 2 &&
+        cleaned.toLowerCase() !== goal.toLowerCase() &&
+        !cleaned.toLowerCase().includes(goal.toLowerCase())
+      ) {
+        this.spatialReferenceLandmarks.add(cleaned);
+        added.push(cleaned);
+      }
+    }
+    return added;
+  }
+
+  verifyHeldCandidate(params: {
+    observedTitleOrLabel: string;
+    observedAppearanceKo: string;
+    matchesGoalDirectly: boolean;
+    nowMs?: number;
+  }): { isTarget: boolean; verifiedSpeechKo: string } {
+    const goal = this.getActiveGoal(params.nowMs);
+    const obsTitle = params.observedTitleOrLabel.trim();
+    const obsApp = params.observedAppearanceKo.trim();
+    if (!goal) {
+      return {
+        isTarget: params.matchesGoalDirectly,
+        verifiedSpeechKo: obsTitle
+          ? `지금 보여주신 건 ${obsTitle}이에요.`
+          : `지금 보여주신 건 ${obsApp || "확인 중인 물건"}이에요.`,
+      };
+    }
+
+    if (params.matchesGoalDirectly) {
+      return {
+        isTarget: true,
+        verifiedSpeechKo: `네, 맞아요! 지금 손에 드신 게 찾으시던 ${goal}이에요.`,
+      };
+    }
+
+    // Check if the user accidentally pulled out one of the spatial reference landmarks (e.g. "흰색 책")!
+    const matchedLandmark = Array.from(this.spatialReferenceLandmarks).find(
+      (lm) =>
+        (obsApp && (obsApp.includes(lm) || lm.includes(obsApp))) ||
+        (obsTitle && (obsTitle.includes(lm) || lm.includes(obsTitle))),
+    );
+    const itemDesc = obsTitle || obsApp || "다른 물건";
+    this.rejectedCandidates.add(itemDesc);
+
+    if (matchedLandmark) {
+      return {
+        isTarget: false,
+        verifiedSpeechKo: `아니요, 이건 아까 기준점으로 말씀드린 ${matchedLandmark}${obsTitle ? `(${obsTitle})` : ""}이에요. 찾으시는 ${goal}은 방금 꺼내신 자리 바로 옆에 있어요!`,
+      };
+    }
+    return {
+      isTarget: false,
+      verifiedSpeechKo: `아니요, 지금 보여주신 건 ${itemDesc}이에요. 찾으시는 ${goal}이 아니니 바로 옆을 확인해 보세요.`,
+    };
+  }
+
+  buildCompactSummaryKo(nowMs = Date.now()): string {
+    const goal = this.getActiveGoal(nowMs);
+    if (!goal) return "활성 탐색 목표 없음";
+    const lms = Array.from(this.spatialReferenceLandmarks).join(", ");
+    const rej = Array.from(this.rejectedCandidates).join(", ");
+    return [
+      `🎯목표=${goal}`,
+      lms ? `⚠️주변기준물(목표아님)=[${lms}]` : "",
+      rej ? `❌오답확인=[${rej}]` : "",
+    ]
+      .filter(Boolean)
+      .join(" | ");
+  }
+
+  clear(): void {
+    this.primaryGoalTarget = null;
+    this.goalExpiresAtMs = 0;
+    this.spatialReferenceLandmarks.clear();
+    this.rejectedCandidates.clear();
+  }
+}
+
+function stripKoreanWatchTargetParticle(raw: string, hasIntransitiveCue: boolean): string {
+  const s = raw.trim();
+  if (s.length < 2) return s;
+  const last = s[s.length - 1]!;
+  const prevCode = s.charCodeAt(s.length - 2);
+  const prevIsHangul = prevCode >= 0xac00 && prevCode <= 0xd7a3;
+  const prevHasBatchim = prevIsHangul && (prevCode - 0xac00) % 28 !== 0;
+  if (last === "을" && prevHasBatchim) return s.slice(0, -1);
+  if (last === "를" && prevIsHangul && !prevHasBatchim) return s.slice(0, -1);
+  if (hasIntransitiveCue) {
+    if (last === "가" && s.length >= 3 && prevIsHangul && !prevHasBatchim) {
+      return s.slice(0, -1);
+    }
+    if (
+      last === "이" &&
+      prevHasBatchim &&
+      !/(?:잡이|걸이|깎이|받이|팡이|놀이|먹이)$/.test(s)
+    ) {
+      return s.slice(0, -1);
+    }
+  }
+  return s;
+}
+
+export function extractDeterministicWatchTarget(spoken: string): string | null {
+  const clean = spoken
+    .trim()
+    .replace(/[.?!~]+$/g, "")
+    .trim();
+  const m =
+    /(.+?)\s*(찾아\s*(?:줘요?|봐요?|볼래요?|주라|줄래요?|보자|봐줘요?)|찾으러\s*(?:가자|갈래요?)|어딨어요?|어디\s*있(?:어요?|어|나|는지)|(?:찾으면|발견하면|보이면|나오면)\s*(?:알려|말해)\s*(?:줘요?|주세요|줄래요?)?)$/.exec(
+      clean,
+    );
+  if (!m) return null;
+  const hasIntransitiveCue = /(?:보이면|나오면)/.test(m[2] ?? "");
+  const rawTarget = m[1]
+    .replace(
+      /^(?:헤이\s*소타|소타야|소타|아\s*잠깐만|잠깐만|나|내가|우리|이거|저거|그거|여기|저기|쪽|혹시|주변에|앞에|지금|내|방에서|책상에서|냉장고에서|부엌에서)\s*/,
+      "",
+    )
+    .replace(/^(?:나|내가|우리|이거|저거|여기|지금|내)\s*/, "")
+    .replace(/(?:좀|한번|다시)\s*$/, "")
+    .trim();
+  const target = stripKoreanWatchTargetParticle(rawTarget, hasIntransitiveCue).trim();
+  if (!target || target.length > 18) return null;
+  if (/(?:역|마트|백화점|병원|약국|은행|공원|정류장|출구|길|로)$/.test(target)) {
+    return null;
+  }
+  return target;
+}
+
+export type DeterministicNavIntent =
+  | { kind: "STOP_NAV" }
+  | { kind: "CONFIRM_START" }
+  | {
+      kind: "START_PLACE_NAV";
+      placeQuery: string;
+      transportMode: "SUBWAY" | "BUS" | "WALK";
+    };
+
+/**
+ * Deterministic Voice Navigation Switch (`SOT-201`):
+ * Prevents LLM tool-call skips on wayfinding commands ("왕십리역 가자", "강남역 도보로 안내해줘", "길안내 종료")
+ * while keeping indoor object searches ("쌈장 찾으러 가자") and consumption questions untouched.
+ */
+export function extractDeterministicNavCommand(
+  spoken: string,
+  hasPendingUnconfirmedRoute = false,
+): DeterministicNavIntent | null {
+  const clauses = spoken
+    .split(/[.?!~\n]+/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+  const clean = (clauses[clauses.length - 1] ?? "").trim();
+  if (!clean) return null;
+
+  if (
+    /(?:길\s*안내|내비게이션|경로\s*안내)\s*(?:종료|그만|중단|취소|꺼\s*줘)|안내\s*(?:종료|중단|그만\s*해)/.test(
+      clean,
+    )
+  ) {
+    return { kind: "STOP_NAV" };
+  }
+
+  if (
+    hasPendingUnconfirmedRoute &&
+    /^(?:(?:응|네|예|좋아요?|그래요?|오케이)\s*)?(?:출발|시작|안내\s*시작|가자|출발하자|시작하자)?(?:\s*(?:하자|해\s*줘요?|할래요?|할게요))?$/.test(
+      clean,
+    )
+  ) {
+    return { kind: "CONFIRM_START" };
+  }
+
+  // Never hijack indoor object-hunting ("찾으러 가자") or safety/reading questions
+  if (
+    /찾으러\s*(?:가자|갈래)|먹어도|마셔도|소비기한|유통기한|읽어/.test(clean) ||
+    spoken.includes("?")
+  ) {
+    return null;
+  }
+
+  const m =
+    /^(.+?)\s*(?:으로|로)?\s*(?:길\s*안내\s*(?:해\s*줘요?|해\s*주세요|시작해?)?|안내\s*해\s*(?:줘요?|주세요)|길\s*찾기\s*(?:해\s*줘요?|시작해?)?|가는\s*길\s*(?:알려\s*줘요?|안내\s*해\s*줘요?)|가자|갈래요?|가고\s*싶어요?)$/.exec(
+      clean,
+    );
+  if (!m) return null;
+
+  const rawPrefix = m[1].trim();
+  const transportMode: "SUBWAY" | "BUS" | "WALK" = /도보|걸어서/.test(rawPrefix)
+    ? "WALK"
+    : /버스/.test(rawPrefix)
+      ? "BUS"
+      : "SUBWAY";
+
+  const placeQuery = rawPrefix
+    .replace(/^(?:헤이\s*소타|소타야|소타|지금|여기서|우리|빨리|바로)\s*/, "")
+    .replace(
+      /(?:^|\s)(?:지하철로|전철로|버스로|대중교통으로|도보로|걸어서|지하철|전철|버스|도보)(?=\s|$)/g,
+      " ",
+    )
+    .replace(/(?:으로|로|까지|에|좀)$/, "")
+    .replace(/\s+/g, " ")
+    .trim();
+
+  if (placeQuery.length < 2 || placeQuery.length > 20) return null;
+  if (/^(?:거기|여기|저기|집|안|밖|앞)$/.test(placeQuery)) return null;
+  return { kind: "START_PLACE_NAV", placeQuery, transportMode };
+}
+
+/**
+ * Event-Driven Anti-Repetition Gate for Navigation & Safety Copilot (`SOT-203`):
+ * Prevents repetitive guidance when the user is standing still (`movedMeters < 18`) or when
+ * slightly reworded variations of the same instruction arrive on timer ticks.
+ */
+export function isSemanticallySimilarGuidanceKo(
+  prev: string,
+  next: string,
+  overlapThreshold = 0.55,
+): boolean {
+  const a = prev.trim();
+  const b = next.trim();
+  if (!a || !b) return false;
+  if (a === b) return true;
+  const tokenize = (s: string) =>
+    new Set(
+      s
+        .replace(/[^가-힣0-9A-Za-z\s]/g, " ")
+        .split(/\s+/)
+        .filter((t) => t.length >= 2),
+    );
+  const setA = tokenize(a);
+  const setB = tokenize(b);
+  if (setA.size < 2 || setB.size < 2) return a === b;
+  let shared = 0;
+  for (const tok of setA) {
+    if (setB.has(tok)) shared++;
+  }
+  return shared / Math.min(setA.size, setB.size) >= overlapThreshold;
+}
+
+export function shouldEmitEventDrivenNavGuidance(params: {
+  matchState: "HAZARD_IMMEDIATE" | "NAV_GUIDANCE";
+  candidateText: string;
+  lastSpokenText: string;
+  movedMetersSinceLastNav: number;
+  elapsedSinceLastSpokenMs: number;
+}): boolean {
+  if (!params.candidateText.trim()) return false;
+  if (params.matchState === "HAZARD_IMMEDIATE") {
+    const similar = isSemanticallySimilarGuidanceKo(
+      params.lastSpokenText,
+      params.candidateText,
+      0.5,
+    );
+    if (!similar) return true;
+    return (
+      params.movedMetersSinceLastNav >= 6 &&
+      params.elapsedSinceLastSpokenMs >= 25_000
+    );
+  }
+  // NAV_GUIDANCE: NEVER speak on timer alone while standing still (`movedMeters < 18`)!
+  if (params.movedMetersSinceLastNav < 18) return false;
+  if (params.elapsedSinceLastSpokenMs < 9_000) return false;
+  return !isSemanticallySimilarGuidanceKo(
+    params.lastSpokenText,
+    params.candidateText,
+    0.55,
+  );
+}
+
+export function isConversationalVisionUtterance(spoken: string): boolean {
+  return /\?|되냐|돼|될까|마셔|먹어|타지|말고|어때|이거|얘|저거|뭐|몇|있어|없어|맞아|아니야|괜찮/.test(
+    spoken.trim(),
+  );
+}
+
+export function parseWakeWordGatedCommand(
+  rawTranscript: string,
+  isFollowupWindowArmed = false,
+): { accepted: boolean; armFollowupOnly: boolean; commandText: string } {
+  const trimmed = rawTranscript.trim();
+  if (!trimmed) {
+    return { accepted: false, armFollowupOnly: false, commandText: "" };
+  }
+  const m =
+    /^(?:헤이|해이|에이|hey|hi)?\s*(?:소타야?|수타야?|쏘타야?|소다야?|sota)[,!?.\s]*(.*)$/i.exec(
+      trimmed,
+    );
+  if (m) {
+    const rem = m[1].trim();
+    return rem.length >= 2
+      ? { accepted: true, armFollowupOnly: false, commandText: rem }
+      : { accepted: false, armFollowupOnly: true, commandText: "" };
+  }
+  if (isFollowupWindowArmed && trimmed.length >= 2) {
+    return { accepted: true, armFollowupOnly: false, commandText: trimmed };
+  }
+  return { accepted: false, armFollowupOnly: false, commandText: "" };
+}
+
 export function verifyAndSanitizeSpokenOutput(rawText: string): string {
   let cleaned = toNaturalSpokenKorean(rawText)
+    .replace(/<[^>]+>|\{[^}]+\}/g, "")
     .replace(/\b(?:10|11|12|1|2|3|4|5|6|7|8|9)시\s*방향/g, "앞쪽")
     .replace(/제품\s+제품이지만/g, "지금 각도에서는")
     .replace(/꺼내\s*드릴까요\??/g, "선택 버튼을 눌러 꺼내실 수 있어요.");
