@@ -41,3 +41,8 @@
   2. **Universal Skill Contract (`/sota-skill-architect`)**: Every skill must use `English-Core + Target-Locale Output`, have zero hardcoded station/door/stop fallback IDs, handle `unreadableReason` view-finding coaching, and defend against confounders.
   3. **SkillSpector Security Scan**: If any `.devin/skills/*` file was added or modified, run `skillspector scan <skill-dir> --no-llm` and report the score (`0/100 LOW`) in the PR body.
   4. **QA & Test Gate**: `npm run pre-pr` (`npm run qa` + `npm test` + repository hygiene check) and `npm run android:build` must pass with 0 errors.
+
+## Design System (Content & Introduction Pages)
+- Whenever creating or updating landing pages, documentation views, or X Build-in-Public visual cards, follow `DESIGN.md` and import tokens from `packages/design-system/tokens.css` / `packages/design-system/tokens.ts`.
+- Keep SOTA's **Cobalt Morning** mark (`assets/brand/sota-logo.svg`, `assets/brand/sota-mark-monochrome.svg`) strictly isolated to the logo, and apply the Apple design system (`#0066cc` Action Blue, `#ffffff`/`#f5f5f7`/`#272729` flat alternating tiles, SF Pro `300/400/600/700` weight ladder, `17px` body copy, zero decorative UI gradients) to all surrounding UI.
+

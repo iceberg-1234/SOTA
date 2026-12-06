@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512" role="img" aria-label="SOTA Logo: Cobalt Morning Horizon Orb">
+  <defs>
+    <linearGradient id="cobaltMorning" x1="15%" y1="90%" x2="85%" y2="10%">
+      <stop offset="0%" stop-color="#1D4ED8" />
+      <stop offset="55%" stop-color="#2563EB" />
+      <stop offset="100%" stop-color="#38BDF8" />
+    </linearGradient>
+    <clipPath id="sotaOrbClip">
+      <circle cx="256" cy="256" r="156" />
+    </clipPath>
+  </defs>
+  <rect width="512" height="512" rx="116" fill="url(#cobaltMorning)" />
+
+  <g clip-path="url(#sotaOrbClip)">
+    <circle cx="256" cy="256" r="156" fill="#FFFFFF" opacity="0.24" />
+    <path d="M 80 356 C 176 352, 258 262, 372 204 L 440 204 L 440 440 L 80 440 Z"
+          fill="#FFFFFF" opacity="0.58" />
+    <path d="M 80 80 L 440 80 L 440 248 C 338 240, 248 310, 148 294 C 118 289, 96 278, 80 268 Z"
+          fill="#FFFFFF" />
+  </g>
+</svg>
