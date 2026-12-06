@@ -61,6 +61,22 @@ export function toNaturalSpokenKorean(rawSpeech: string): string {
     .replace(/^,\s*|\s*,$/g, "")
     .trim();
 
+  // Strip sighted image-captioning prefixes & robotic "no identifiable text" filler (SOT-203)
+  text = text
+    .replace(
+      /^(?:현재\s*)?(?:사진|이미지)\s*속(?:의|에는|에서는)?\s*(?:핵심\s*)?(?:사물은|물건은|대상은)?\s*/,
+      "",
+    )
+    .replace(
+      /^(?:현재\s*)?(?:카메라\s*)?화면에(?:서)?\s*보이는\s*(?:핵심\s*)?(?:사물은|물건은|대상은)?\s*/,
+      "바로 앞에 있는 건 ",
+    )
+    .replace(
+      /[,.]?\s*(?:현재\s*보이는\s*부분에는\s*)?(?:특별한\s*|식별\s*가능한\s*|따로\s*적힌\s*)?글자나\s*숫자(?:는|가)\s*(?:없습니다|보이지\s*않습니다|확인되지\s*않습니다|없어요)\.?/g,
+      "",
+    )
+    .trim();
+
   // Replace sight-dependent color/light instructions (LUM-45, LUM-75)
   text = text
     .replace(/밝은\s*색상의?\s*보행로/g, "보행로")

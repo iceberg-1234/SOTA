@@ -69,8 +69,13 @@ object NativeSotaAiClient {
             .replace(Regex("[·|•*#\"`~_]"), " ")
             .replace(Regex("(\\d+)\\s*/\\s*(\\d+)단계"), "$2단계 중 $1단계")
 
-        // 2. Replace clock-face and visual-only color/light terms (LUM-23, LUM-45, LUM-75, LUM-86)
+        // 2. Strip sighted captioning framing ("사진 속", "화면에 보이는", "식별 가능한 글자는 없습니다") & replace clock-face/color terms
         cleaned = cleaned
+            .replace(Regex("^(?:현재\\s*)?(?:사진|이미지)\\s*속(?:의|에는|에서는)?\\s*(?:핵심\\s*)?(?:사물은|물건은|대상은)?\\s*"), "")
+            .replace(Regex("^(?:현재\\s*)?(?:카메라\\s*)?화면에(?:서)?\\s*보이는\\s*(?:핵심\\s*)?(?:사물은|물건은|대상은)?\\s*"), "바로 앞에 있는 건 ")
+            .replace(Regex("[,.]?\\s*(?:현재\\s*보이는\\s*부분에는\\s*)?(?:특별한\\s*|식별\\s*가능한\\s*|따로\\s*적힌\\s*)?글자나\\s*숫자(?:는|가)\\s*(?:없습니다|보이지\\s*않습니다|확인되지\\s*않습니다|없어요)\\.?"), "")
+            // SOT-211: Strip unhelpful color-only container qualifiers ("녹색 뚜껑의 통" -> "통") for blind tactile clarity
+            .replace(Regex("(?:녹색|초록색?|빨간색?|붉은색?|파란색?|노란색?|검은색?|하얀색?|흰색|갈색)\\s*(?:뚜껑의?\\s*)?(통|용기)"), "$1")
             .replace("정면 12시 방향", "지금 걸어가시는 정면")
             .replace("12시 방향", "지금 걸어가시는 정면")
             .replace("11시 방향", "진행 방향 왼쪽 대각선 앞")

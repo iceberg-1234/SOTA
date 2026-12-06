@@ -5,6 +5,7 @@ import {
 } from "../../packages/core/agent-harness.ts";
 import {
   evaluateVisualInspectionPolicy,
+  extractDeterministicNavCommand,
   extractDeterministicWatchTarget,
   formatBlindGraspGuidanceKo,
   GeminiLiveCompanionSession,
@@ -12,6 +13,7 @@ import {
   isConversationalVisionUtterance,
   parseWakeWordGatedCommand,
   PersistentEntityMemoryStore,
+  shouldEmitEventDrivenNavGuidance,
   StatefulActionGuideFsm,
   StatefulTargetSearchCoach,
   verifyAndSanitizeSpokenOutput,
@@ -898,6 +900,65 @@ export async function runFullQaVerificationSuite(): Promise<{
       !wrongWhiteBookCheck.isTarget && realOkrBookCheck.isTarget
         ? []
         : ["SESSION_MEMORY_GOAL_CONFUSION"],
+  });
+
+  // QA-REG-31: SOT-201 Deterministic Voice Navigation Switch (prevents LLM tool-call skips on wayfinding while keeping indoor object hunt untouched!)
+  const navSubway = extractDeterministicNavCommand("왕십리역 지하철로 안내해줘");
+  const navWalk = extractDeterministicNavCommand("소타야 강남역 도보로 가자");
+  const navStop = extractDeterministicNavCommand("길안내 종료해줘");
+  const navConfirm = extractDeterministicNavCommand("응 출발하자", true);
+  const indoorHuntNotHijacked = extractDeterministicNavCommand("쌈장 찾으러 가자");
+  const foodQuestionNotHijacked = extractDeterministicNavCommand("이거 먹어도 돼?");
+  const sot201Ok =
+    navSubway?.kind === "START_PLACE_NAV" &&
+    navSubway.placeQuery === "왕십리역" &&
+    navSubway.transportMode === "SUBWAY" &&
+    navWalk?.kind === "START_PLACE_NAV" &&
+    navWalk.placeQuery === "강남역" &&
+    navWalk.transportMode === "WALK" &&
+    navStop?.kind === "STOP_NAV" &&
+    navConfirm?.kind === "CONFIRM_START" &&
+    indoorHuntNotHijacked === null &&
+    foodQuestionNotHijacked === null;
+  results.push({
+    id: "QA-REG-31",
+    category: "FIELD_REGRESSION",
+    title: "[회귀검증 SOT-201] 결정론적 실시간 길안내 시작·확정·종료 스위치 및 실내 탐색('찾으러 가자') 간섭 차단 검증",
+    spokenOutput: `지하철=${JSON.stringify(navSubway)} | 도보=${JSON.stringify(navWalk)} | 종료=${navStop?.kind} | 실내비간섭=${indoorHuntNotHijacked === null}`,
+    passed: sot201Ok,
+    failedGates: sot201Ok ? [] : ["SOT_201_NAV_SWITCH_FAILED"],
+  });
+
+  // QA-REG-32: SOT-203 Event-Driven Zero-Repetition Gate & Sighted-Captioning Stripper
+  const cleanedSightedCaption = toNaturalSpokenKorean(
+    "사진 속 사물은 생리대이며, 현재 보이는 부분에는 식별 가능한 글자나 숫자는 없습니다.",
+  );
+  const blockedWhileStandingStill = shouldEmitEventDrivenNavGuidance({
+    matchState: "NAV_GUIDANCE",
+    candidateText: "앞쪽 보행로를 따라 약 59미터 직진하세요.",
+    lastSpokenText: "정면 보행로를 따라 59미터 직진하세요.",
+    movedMetersSinceLastNav: 2,
+    elapsedSinceLastSpokenMs: 30_000,
+  });
+  const allowedAfterRealWalk = shouldEmitEventDrivenNavGuidance({
+    matchState: "NAV_GUIDANCE",
+    candidateText: "사거리 횡단보도 앞이에요. 초록불 잔여 18초이니 건너세요.",
+    lastSpokenText: "정면 보행로를 따라 59미터 직진하세요.",
+    movedMetersSinceLastNav: 24,
+    elapsedSinceLastSpokenMs: 12_000,
+  });
+  const sot203Ok =
+    !cleanedSightedCaption.includes("사진 속") &&
+    !cleanedSightedCaption.includes("글자나 숫자는 없습니다") &&
+    blockedWhileStandingStill === false &&
+    allowedAfterRealWalk === true;
+  results.push({
+    id: "QA-REG-32",
+    category: "FIELD_REGRESSION",
+    title: "[회귀검증 SOT-203] 제자리 정지(moved<18m) 길안내 반복 원천 차단 및 정안인용 '사진 속/글자는 없습니다' 표현 정화 검증",
+    spokenOutput: `정화="${cleanedSightedCaption}" | 정지중반복차단=${!blockedWhileStandingStill} | 24m보행후허용=${allowedAfterRealWalk}`,
+    passed: sot203Ok,
+    failedGates: sot203Ok ? [] : ["SOT_203_ANTI_REPETITION_OR_CAPTION_FAILED"],
   });
 
   const emartSearch = await nav.searchDestinationCandidates({

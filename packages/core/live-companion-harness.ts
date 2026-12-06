@@ -432,20 +432,34 @@ export interface BlindSpatialGraspObservation {
   reachDistanceCm?: number;
   stepsAhead?: number;
   handVisible?: boolean;
-  handAdjustKo?: string; // e.g. "오른쪽으로 한 뼘만 옮기세요"
+  handAdjustKo?: string; // e.g. "지금 오른손이 닿아 있는 앞쪽 통 바로 뒤로 한 뼘 더 넣으세요"
+  tactileOrderKo?: string; // e.g. "선반 앞턱을 짚고 맨 앞 통 하나를 지나 바로 뒤 포개진 두 통 중 아래쪽"
+  stackedUnderOtherItem?: boolean;
   spillOrBurnRisk?: boolean;
 }
 
 /**
- * Ultra-Simple 2-Step Blind Grasp Formatter (SOT-194):
- * Zero confusing background landmarks (like "화분 뒤 모서리를...").
- * Speaks ONLY plain body/hand-relative direction + natural reach distance in 1 crisp sentence!
+ * Blind Proprioceptive & Tactile Grasp Formatter (`SOT-194` / `SOT-211`):
+ * Never relies on unseen colors ("녹색 뚜껑") or adjacent printed labels ("고추장 통 밑").
+ * Prioritizes: 1) Visible hand-relative guidance, 2) Body direction + tactile count/stacking order, 3) Safe extraction/grasp mechanics!
  */
 export function formatBlindGraspGuidanceKo(
   obs: BlindSpatialGraspObservation,
 ): string {
+  const cleanColorless = (s: string) =>
+    s
+      .replace(/(?:녹색|초록색?|빨간색?|파란색?|노란색?|검은색?|흰색|하얀색?)\s*(?:뚜껑|통|용기)/g, "통")
+      .trim();
+  const extractTip = obs.stackedUnderOtherItem
+    ? " 위에 얹힌 물건을 먼저 옆으로 들어 올린 뒤 아래쪽 양옆을 잡으세요."
+    : obs.spillOrBurnRisk
+      ? " 쏟을 수 있으니 바닥을 살살 쓸어서 잡으세요."
+      : "";
+
   if (obs.handVisible && obs.handAdjustKo?.trim()) {
-    return verifyAndSanitizeSpokenOutput(obs.handAdjustKo.trim());
+    return verifyAndSanitizeSpokenOutput(
+      `${cleanColorless(obs.handAdjustKo)}${extractTip}`,
+    );
   }
   const dir = obs.bodyDirectionKo.trim() || "바로 정면";
   const cm = obs.reachDistanceCm;
@@ -459,12 +473,12 @@ export function formatBlindGraspGuidanceKo(
       : obs.stepsAhead !== undefined && obs.stepsAhead > 0
         ? `${Math.round(obs.stepsAhead)}걸음 앞에`
         : "팔 뻗을 거리에";
-  const caution = obs.spillOrBurnRisk
-    ? " 쏟을 수 있으니 바닥을 살살 쓸어서 잡으세요."
+  const tactile = obs.tactileOrderKo?.trim()
+    ? ` ${cleanColorless(obs.tactileOrderKo)},`
     : "";
 
   return verifyAndSanitizeSpokenOutput(
-    `${dir}, ${dist} ${obs.itemLabelKo.trim()} 있어요.${caution}`,
+    `${dir}, ${dist}${tactile} ${obs.itemLabelKo.trim()} 있어요.${extractTip}`,
   );
 }
 
@@ -601,30 +615,194 @@ export class IntraSessionWorkingMemory {
   }
 }
 
+function stripKoreanWatchTargetParticle(raw: string, hasIntransitiveCue: boolean): string {
+  const s = raw.trim();
+  if (s.length < 2) return s;
+  const last = s[s.length - 1]!;
+  const prevCode = s.charCodeAt(s.length - 2);
+  const prevIsHangul = prevCode >= 0xac00 && prevCode <= 0xd7a3;
+  const prevHasBatchim = prevIsHangul && (prevCode - 0xac00) % 28 !== 0;
+  if (last === "을" && prevHasBatchim) return s.slice(0, -1);
+  if (last === "를" && prevIsHangul && !prevHasBatchim) return s.slice(0, -1);
+  if (hasIntransitiveCue) {
+    if (last === "가" && s.length >= 3 && prevIsHangul && !prevHasBatchim) {
+      return s.slice(0, -1);
+    }
+    if (
+      last === "이" &&
+      prevHasBatchim &&
+      !/(?:잡이|걸이|깎이|받이|팡이|놀이|먹이)$/.test(s)
+    ) {
+      return s.slice(0, -1);
+    }
+  }
+  return s;
+}
+
 export function extractDeterministicWatchTarget(spoken: string): string | null {
   const clean = spoken
     .trim()
     .replace(/[.?!~]+$/g, "")
     .trim();
   const m =
-    /(.+?)\s*(?:찾아\s*(?:줘요?|봐요?|볼래요?|주라|줄래요?|보자|봐줘요?)|찾으러\s*(?:가자|갈래요?)|어딨어요?|어디\s*있(?:어요?|어|나|는지)|보이면\s*(?:알려|말해)\s*(?:줘요?|주세요)?|나오면\s*(?:알려|말해)\s*(?:줘요?|주세요)?)$/.exec(
+    /(.+?)\s*(찾아\s*(?:줘요?|봐요?|볼래요?|주라|줄래요?|보자|봐줘요?)|찾으러\s*(?:가자|갈래요?)|어딨어요?|어디\s*있(?:어요?|어|나|는지)|(?:찾으면|발견하면|보이면|나오면)\s*(?:알려|말해)\s*(?:줘요?|주세요|줄래요?)?)$/.exec(
       clean,
     );
   if (!m) return null;
-  const target = m[1]
+  const hasIntransitiveCue = /(?:보이면|나오면)/.test(m[2] ?? "");
+  const rawTarget = m[1]
     .replace(
-      /^(?:헤이\s*소타|소타야|소타|이거|저거|그거|여기|저기|혹시|주변에|앞에|지금|내|우리|방에서|책상에서|냉장고에서|부엌에서)\s*/,
+      /^(?:헤이\s*소타|소타야|소타|아\s*잠깐만|잠깐만|나|내가|우리|이거|저거|그거|여기|저기|쪽|혹시|주변에|앞에|지금|내|방에서|책상에서|냉장고에서|부엌에서)\s*/,
       "",
     )
-    .replace(/^(?:이거|저거|여기|지금|내)\s*/, "")
+    .replace(/^(?:나|내가|우리|이거|저거|여기|지금|내)\s*/, "")
     .replace(/(?:좀|한번|다시)\s*$/, "")
-    .replace(/(?:을|를|이|가|은|는)$/, "")
     .trim();
+  const target = stripKoreanWatchTargetParticle(rawTarget, hasIntransitiveCue).trim();
   if (!target || target.length > 18) return null;
   if (/(?:역|마트|백화점|병원|약국|은행|공원|정류장|출구|길|로)$/.test(target)) {
     return null;
   }
   return target;
+}
+
+export type DeterministicNavIntent =
+  | { kind: "STOP_NAV" }
+  | { kind: "CONFIRM_START" }
+  | {
+      kind: "START_PLACE_NAV";
+      placeQuery: string;
+      transportMode: "SUBWAY" | "BUS" | "WALK";
+    };
+
+/**
+ * Deterministic Voice Navigation Switch (`SOT-201`):
+ * Prevents LLM tool-call skips on wayfinding commands ("왕십리역 가자", "강남역 도보로 안내해줘", "길안내 종료")
+ * while keeping indoor object searches ("쌈장 찾으러 가자") and consumption questions untouched.
+ */
+export function extractDeterministicNavCommand(
+  spoken: string,
+  hasPendingUnconfirmedRoute = false,
+): DeterministicNavIntent | null {
+  const clauses = spoken
+    .split(/[.?!~\n]+/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+  const clean = (clauses[clauses.length - 1] ?? "").trim();
+  if (!clean) return null;
+
+  if (
+    /(?:길\s*안내|내비게이션|경로\s*안내)\s*(?:종료|그만|중단|취소|꺼\s*줘)|안내\s*(?:종료|중단|그만\s*해)/.test(
+      clean,
+    )
+  ) {
+    return { kind: "STOP_NAV" };
+  }
+
+  if (
+    hasPendingUnconfirmedRoute &&
+    /^(?:(?:응|네|예|좋아요?|그래요?|오케이)\s*)?(?:출발|시작|안내\s*시작|가자|출발하자|시작하자)?(?:\s*(?:하자|해\s*줘요?|할래요?|할게요))?$/.test(
+      clean,
+    )
+  ) {
+    return { kind: "CONFIRM_START" };
+  }
+
+  // Never hijack indoor object-hunting ("찾으러 가자") or safety/reading questions
+  if (
+    /찾으러\s*(?:가자|갈래)|먹어도|마셔도|소비기한|유통기한|읽어/.test(clean) ||
+    spoken.includes("?")
+  ) {
+    return null;
+  }
+
+  const m =
+    /^(.+?)\s*(?:으로|로)?\s*(?:길\s*안내\s*(?:해\s*줘요?|해\s*주세요|시작해?)?|안내\s*해\s*(?:줘요?|주세요)|길\s*찾기\s*(?:해\s*줘요?|시작해?)?|가는\s*길\s*(?:알려\s*줘요?|안내\s*해\s*줘요?)|가자|갈래요?|가고\s*싶어요?)$/.exec(
+      clean,
+    );
+  if (!m) return null;
+
+  const rawPrefix = m[1].trim();
+  const transportMode: "SUBWAY" | "BUS" | "WALK" = /도보|걸어서/.test(rawPrefix)
+    ? "WALK"
+    : /버스/.test(rawPrefix)
+      ? "BUS"
+      : "SUBWAY";
+
+  const placeQuery = rawPrefix
+    .replace(/^(?:헤이\s*소타|소타야|소타|지금|여기서|우리|빨리|바로)\s*/, "")
+    .replace(
+      /(?:^|\s)(?:지하철로|전철로|버스로|대중교통으로|도보로|걸어서|지하철|전철|버스|도보)(?=\s|$)/g,
+      " ",
+    )
+    .replace(/(?:으로|로|까지|에|좀)$/, "")
+    .replace(/\s+/g, " ")
+    .trim();
+
+  if (placeQuery.length < 2 || placeQuery.length > 20) return null;
+  if (/^(?:거기|여기|저기|집|안|밖|앞)$/.test(placeQuery)) return null;
+  return { kind: "START_PLACE_NAV", placeQuery, transportMode };
+}
+
+/**
+ * Event-Driven Anti-Repetition Gate for Navigation & Safety Copilot (`SOT-203`):
+ * Prevents repetitive guidance when the user is standing still (`movedMeters < 18`) or when
+ * slightly reworded variations of the same instruction arrive on timer ticks.
+ */
+export function isSemanticallySimilarGuidanceKo(
+  prev: string,
+  next: string,
+  overlapThreshold = 0.55,
+): boolean {
+  const a = prev.trim();
+  const b = next.trim();
+  if (!a || !b) return false;
+  if (a === b) return true;
+  const tokenize = (s: string) =>
+    new Set(
+      s
+        .replace(/[^가-힣0-9A-Za-z\s]/g, " ")
+        .split(/\s+/)
+        .filter((t) => t.length >= 2),
+    );
+  const setA = tokenize(a);
+  const setB = tokenize(b);
+  if (setA.size < 2 || setB.size < 2) return a === b;
+  let shared = 0;
+  for (const tok of setA) {
+    if (setB.has(tok)) shared++;
+  }
+  return shared / Math.min(setA.size, setB.size) >= overlapThreshold;
+}
+
+export function shouldEmitEventDrivenNavGuidance(params: {
+  matchState: "HAZARD_IMMEDIATE" | "NAV_GUIDANCE";
+  candidateText: string;
+  lastSpokenText: string;
+  movedMetersSinceLastNav: number;
+  elapsedSinceLastSpokenMs: number;
+}): boolean {
+  if (!params.candidateText.trim()) return false;
+  if (params.matchState === "HAZARD_IMMEDIATE") {
+    const similar = isSemanticallySimilarGuidanceKo(
+      params.lastSpokenText,
+      params.candidateText,
+      0.5,
+    );
+    if (!similar) return true;
+    return (
+      params.movedMetersSinceLastNav >= 6 &&
+      params.elapsedSinceLastSpokenMs >= 25_000
+    );
+  }
+  // NAV_GUIDANCE: NEVER speak on timer alone while standing still (`movedMeters < 18`)!
+  if (params.movedMetersSinceLastNav < 18) return false;
+  if (params.elapsedSinceLastSpokenMs < 9_000) return false;
+  return !isSemanticallySimilarGuidanceKo(
+    params.lastSpokenText,
+    params.candidateText,
+    0.55,
+  );
 }
 
 export function isConversationalVisionUtterance(spoken: string): boolean {
